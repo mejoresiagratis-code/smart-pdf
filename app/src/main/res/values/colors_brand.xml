@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paleta de marca SmartPDF v2 -->
+<resources>
+    <color name="brand_teal">#0B5D63</color>        <!-- primario -->
+    <color name="brand_teal_dark">#084A4F</color>   <!-- primario oscuro / barra de estado -->
+    <color name="brand_teal_mid">#0E6E75</color>    <!-- degradado del icono -->
+    <color name="brand_teal_light">#5FC3C9</color>  <!-- primario en tema oscuro -->
+    <color name="brand_tint">#E3F2F2</color>        <!-- fondos suaves, campo listo -->
+    <color name="brand_tint_2">#BFE0E1</color>
+    <color name="brand_amber">#F2A33A</color>       <!-- acento IA / pendiente -->
+    <color name="brand_amber_dark">#A85700</color>  <!-- texto sobre ámbar claro -->
+    <color name="paper">#F6F7F5</color>        <!-- fondo de la app -->
+    <color name="graphite">#10201F</color>     <!-- texto -->
+    <color name="field_ok">#0B5D63</color>
+    <color name="field_review">#B86200</color>
+    <color name="field_empty">#A3352C</color>
+    <color name="splash_background">#0B5D63</color>
+</resources>
