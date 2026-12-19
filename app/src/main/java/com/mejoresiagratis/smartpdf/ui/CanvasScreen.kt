@@ -379,28 +379,37 @@ private fun FieldSheet(
 
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    StatusPill(value.status)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Página ${field.box.page + 1} · ${sourceText(field)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(field.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.headlineSmall)
-                val sub = listOf(field.meaning, field.owner.takeIf { it.isNotBlank() }?.let { "de: $it" }).filterNotNull().filter { it.isNotBlank() }
-                if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val twins = FormSmarts.linked(session.schema.visible, field).size
-                if (twins > 0) {
-                    Text(
-                        if (twins == 1) "Enlazado con otro hueco: al cambiarlo se cambian los dos" else "Enlazado con $twins huecos más: al cambiarlo se cambian todos",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                    )
+        // --- Cabecera: estado y acción en una fila; nombre y descripción debajo, a todo el ancho ---
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusPill(value.status)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { editMeaning = !editMeaning }) {
+                    Text(if (editMeaning) "Cerrar" else "Editar qué es", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            TextButton(onClick = { editMeaning = !editMeaning }) { Text(if (editMeaning) "Cerrar" else "Editar qué es") }
+            Text(
+                field.label.ifBlank { "Campo sin nombre" },
+                style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (field.meaning.isNotBlank()) {
+                Text(field.meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            val meta = listOfNotNull(
+                "Página ${field.box.page + 1}",
+                sourceText(field),
+                field.owner.takeIf { it.isNotBlank() }?.let { "de $it" },
+            ).joinToString(" · ")
+            Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val twins = FormSmarts.linked(session.schema.visible, field).size
+            if (twins > 0) {
+                Text(
+                    if (twins == 1) "Enlazado con otro hueco: al cambiarlo se cambian los dos" else "Enlazado con $twins huecos más: al cambiarlo se cambian todos",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
 
         if (editMeaning) {
@@ -433,13 +442,25 @@ private fun FieldSheet(
             HorizontalDivider()
         }
 
+        // --- Por qué revisar ---
+        (value.message ?: statusReason(value.status))?.let { Notice(it) }
+
         // --- Valor ---
-        value.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = SmartPdf.fields.reviewText) }
+        SectionLabel(if (field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO) "Casilla" else "Valor")
 
         when (field.type) {
-            FieldType.CHECKBOX, FieldType.RADIO -> Row(verticalAlignment = Alignment.CenterVertically) {
+            FieldType.CHECKBOX, FieldType.RADIO -> Row(
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+                    .clickable { onValue(if (Merger.truthy(value.value)) "" else Merger.CHECKED) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Checkbox(checked = Merger.truthy(value.value), onCheckedChange = { onValue(if (it) Merger.CHECKED else "") })
-                Text(if (field.type == FieldType.RADIO) "Esta es la opción elegida" else "Marcar")
+                Text(
+                    if (field.type == FieldType.RADIO) "Esta es la opción elegida" else "Marcar esta casilla",
+                    style = MaterialTheme.typography.bodyLarge,
+                )
             }
             FieldType.CHOICE -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 field.options.forEach { o -> FilterChip(selected = value.value == o, onClick = { onValue(o) }, label = { Text(o) }) }
@@ -447,29 +468,37 @@ private fun FieldSheet(
             else -> {
                 OutlinedTextField(
                     text, { text = it },
-                    label = { Text("Valor") },
+                    placeholder = { Text("Escribe el dato") },
                     singleLine = field.type != FieldType.MULTILINE,
                     minLines = if (field.type == FieldType.MULTILINE) 3 else 1,
                     supportingText = { if (field.maxLen > 0) Text("${text.length}/${field.maxLen}") },
                     shape = MaterialTheme.shapes.medium,
-                    textStyle = MaterialTheme.typography.titleMedium,
+                    textStyle = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PrimaryButton("Usar este valor", onClick = { onValue(text) }, enabled = text != value.value)
-                    if (value.value.isNotBlank()) TextButton(onClick = { onValue(""); text = "" }) { Text("Vaciar") }
+                if (text != value.value || value.value.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (text != value.value) PrimaryButton("Guardar valor", onClick = { onValue(text) })
+                        if (value.value.isNotBlank()) TextButton(onClick = { onValue(""); text = "" }) { Text("Vaciar") }
+                    }
                 }
             }
         }
 
         if (value.candidates.isNotEmpty()) {
-            Text("Encontrado en tus documentos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, onPick = { onPick(c) }) }
+            SectionLabel("Encontrado en tus documentos")
+            val isBox = field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO
+            value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, isBox = isBox, onPick = { onPick(c) }) }
         } else if (session.docs.isEmpty()) {
-            Text("Añade documentos (DNI, recibos, escrituras…) y Claude buscará este dato.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Notice("Añade documentos (DNI, recibos, escrituras…) y Claude buscará este dato.", warn = false)
         }
         if (field.nearbyText.isNotBlank()) {
-            Text("En el PDF: ${field.nearbyText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SectionLabel("Junto al hueco en el PDF")
+            Text(
+                field.nearbyText.removePrefix("Ayuda del PDF:").trim(),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 4, overflow = TextOverflow.Ellipsis,
+            )
         }
         TonalButton("Siguiente pendiente", onClick = onNext, icon = Icons.Default.SkipNext, modifier = Modifier.fillMaxWidth())
     }
@@ -484,7 +513,7 @@ private fun sourceText(f: FormField) = when (f.source) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CandidateRow(c: Candidate, chosen: Boolean, onPick: () -> Unit) {
+private fun CandidateRow(c: Candidate, chosen: Boolean, isBox: Boolean, onPick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
@@ -495,16 +524,20 @@ private fun CandidateRow(c: Candidate, chosen: Boolean, onPick: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.value.ifBlank { "(vacío)" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            val shown = when {
+                isBox -> if (Merger.truthy(c.value)) "Marcada" else "Sin marcar"
+                else -> c.value.ifBlank { "Sin dato" }
+            }
+            Text(shown, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (chosen) Text("En uso", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
             else if (c.valid == false) Text("no válido", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
             else Text("Usar", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            c.evidences.forEach { e ->
-                AssistChip(onClick = onPick, label = { Text("${e.docName.take(22)} · p.${e.page + 1}", maxLines = 1) })
-            }
-        }
+        Text(
+            c.evidences.joinToString(" · ") { "${it.docName.take(28)}, p. ${it.page + 1}" },
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
         c.evidences.firstOrNull { it.quote.isNotBlank() }?.let {
             Text("«${it.quote.take(120)}»", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -514,10 +547,8 @@ private fun CandidateRow(c: Candidate, chosen: Boolean, onPick: () -> Unit) {
 @Composable
 private fun DocsTray(docs: List<SourceDoc>, onAdd: () -> Unit, onRetry: (String) -> Unit, onRemove: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
-        Text("Documentos", style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(4.dp))
-        Text("Claude busca en cada uno todos los datos del formulario y los cruza entre sí.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(8.dp))
+        SheetTitle("Documentos", "Claude busca en cada uno los datos del formulario y los cruza entre sí.")
+        Spacer(Modifier.height(12.dp))
         LazyColumn(Modifier.fillMaxWidth().height((docs.size.coerceIn(1, 5) * 64).dp)) {
             items(docs, key = { it.id }) { d ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -554,7 +585,9 @@ private fun FieldList(s: Session, onOpen: (FormField) -> Unit) {
         1 -> all.filter { !it.hidden }
         else -> all.filter { it.hidden }
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
+        SheetTitle("Campos del PDF")
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(filter == 0, { filter = 0 }, { Text("Por mirar") })
             FilterChip(filter == 1, { filter = 1 }, { Text("Todos") })
