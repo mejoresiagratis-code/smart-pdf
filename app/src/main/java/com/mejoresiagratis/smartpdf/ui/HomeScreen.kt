@@ -4,6 +4,38 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.mejoresiagratis.smartpdf.core.DocStatus
+import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.ValueStatus
+import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
+import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,62 +96,59 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var consent by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.openPdf(uri) }
+    val open: () -> Unit = { if (vm.settings.consentAccepted) pick.launch(arrayOf("application/pdf")) else consent = true }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("SmartPDF") },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Default.Description, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimary) }
+                        Spacer(Modifier.width(10.dp))
+                        Text("SmartPDF", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+                    }
+                },
                 actions = {
                     IconButton(onClick = { vm.openHelp() }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Ayuda") }
                     IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Ajustes") }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.sessions.isEmpty()) {
-                        Image(painterResource(R.drawable.ilus_empty_pdf), null, Modifier.fillMaxWidth().height(140.dp))
-                    }
-                    Text("Rellena y firma cualquier PDF", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "Abre el formulario, Claude te dice qué va en cada hueco, añades tus documentos y él busca los datos. " +
-                            "Tú revisas, corriges y firmas.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(onClick = { if (vm.settings.consentAccepted) pick.launch(arrayOf("application/pdf")) else consent = true }, enabled = state.busy == null, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.PictureAsPdf, null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Abrir un PDF")
-                    }
-                    if (state.busy != null) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(state.busy, style = MaterialTheme.typography.bodySmall)
+        LazyColumn(
+            Modifier.padding(pad).fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "hero") { Hero(busy = state.busy, onOpen = open) }
+            if (state.sessions.isEmpty()) {
+                item(key = "empty") {
+                    Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(painterResource(R.drawable.ilus_empty_pdf), null, Modifier.fillMaxWidth().height(150.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text("Aún no tienes trámites", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "También puedes abrir un PDF desde otra app con «Abrir con» o «Compartir».",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
-            }
-            if (state.sessions.isNotEmpty()) {
-                Text("Trámites recientes", style = MaterialTheme.typography.titleMedium)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(state.sessions, key = { it.id }) { s ->
-                        val total = s.schema.visible.size
-                        val done = s.schema.visible.count { f -> s.values[f.id]?.let { !needsAttention(it) } == true }
-                        Row(
-                            Modifier.fillMaxWidth().clickable { vm.openSession(s.id) }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(s.pdfName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "${DateFormat.getDateInstance(DateFormat.SHORT).format(Date(s.createdAt))} · $done/$total campos · ${s.docs.size} documentos",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(onClick = { confirmDelete = s.id }) { Icon(Icons.Default.Delete, "Borrar") }
-                        }
+            } else {
+                item(key = "title") {
+                    Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.Bottom) {
+                        Text("Trámites recientes", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text("${state.sessions.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+                items(state.sessions, key = { it.id }) { s ->
+                    SessionCard(s, onOpen = { vm.openSession(s.id) }, onDelete = { confirmDelete = s.id })
                 }
             }
         }
@@ -155,6 +184,95 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
 }
 
 @Composable
+private fun Hero(busy: String?, onOpen: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(ink),
+    ) {
+        // Círculo de fondo y hoja con un hueco ámbar: la idea de la app en un vistazo
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 30.dp, y = (-20).dp).size(150.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.06f)))
+        Column(
+            Modifier.align(Alignment.TopEnd).padding(top = 22.dp, end = 22.dp).rotate(8f).size(width = 58.dp, height = 74.dp)
+                .clip(RoundedCornerShape(8.dp)).background(Color.White).padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val line = Color(0xFFBFE0E1)
+            Box(Modifier.fillMaxWidth().height(5.dp).clip(PillShape).background(line))
+            Box(Modifier.fillMaxWidth(0.7f).height(5.dp).clip(PillShape).background(line))
+            Box(Modifier.fillMaxWidth().height(10.dp).border(1.5.dp, AiAmber, RoundedCornerShape(3.dp)))
+            Box(Modifier.fillMaxWidth(0.8f).height(5.dp).clip(PillShape).background(line))
+        }
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Rellena y firma\ncualquier PDF",
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White,
+            )
+            Text(
+                "Claude te dice qué va en cada hueco y busca los datos en tus documentos. Tú revisas y firmas.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFD6EEEF),
+            )
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = onOpen,
+                enabled = busy == null,
+                shape = PillShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = ink),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) {
+                Icon(Icons.Default.Add, null, Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Abrir un PDF", style = MaterialTheme.typography.labelLarge)
+            }
+            if (busy != null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth(), color = AiAmber, trackColor = Color.White.copy(alpha = 0.2f))
+                Text(busy, style = MaterialTheme.typography.bodySmall, color = Color(0xFFD6EEEF))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
+    val visible = s.schema.visible
+    val total = visible.size
+    val vals = visible.map { MainViewModel.valueOf(s, it.id) }
+    val done = vals.count { !needsAttention(it) }
+    val empty = vals.count { it.status == ValueStatus.EMPTY }
+    val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
+    val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.createdAt))
+    val (note, noteColor) = when {
+        reading > 0 -> (if (reading == 1) "Claude está leyendo 1 documento" else "Claude está leyendo $reading documentos") to SmartPdf.fields.reviewText
+        total > 0 && done == total -> "Todo listo · $date" to MaterialTheme.colorScheme.primary
+        total > 0 -> "$done de $total listos · ${total - done} por mirar" to SmartPdf.fields.reviewText
+        else -> date to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Card(
+        onClick = onOpen,
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(width = 44.dp, height = 52.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) { Text("PDF", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), color = MaterialTheme.colorScheme.primary) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(s.pdfName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (total > 0) ProgressSegments(done, total - done - empty, empty)
+                Text(note, style = MaterialTheme.typography.labelMedium, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Borrar", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
     val st = vm.settings
     var key by remember { mutableStateOf("") }
@@ -163,44 +281,78 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
     var token by remember { mutableStateOf(st.appToken) }
     var audit by remember { mutableStateOf(st.auditPage) }
     var ping by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Ajustes") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Clave de la API de Anthropic", style = MaterialTheme.typography.labelLarge)
-                OutlinedTextField(
-                    key, { key = it },
-                    label = { Text(if (hasKey) "Guardada (pega otra para cambiarla)" else "sk-ant-…") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+    fun save() {
+        st.proxyUrl = url; st.appToken = token; st.auditPage = audit
+        if (key.isNotBlank()) st.apiKey = key
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text("Ajustes") },
+                    navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Cerrar sin guardar") } },
+                    actions = { TextButton(onClick = { save(); onClose() }) { Text("Guardar", style = MaterialTheme.typography.labelLarge) } },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
-                if (hasKey) TextButton(onClick = { st.apiKey = ""; ping = "Clave borrada: se usará el servidor" }) { Text("Borrar clave") }
-                Text("Con clave, la app llama a Claude directamente. Sin clave, usa tu servidor:", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(url, { url = it }, label = { Text("Servidor (proxy)") }, placeholder = { Text(Settings.DEFAULT_PROXY) }, singleLine = true)
-                OutlinedTextField(token, { token = it }, label = { Text("Clave de la app") }, singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Añadir página de verificación al PDF", Modifier.weight(1f))
-                    Switch(audit, { audit = it })
+            },
+        ) { pad ->
+            Column(
+                Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                SettingsSection("Conexión con Claude", "Con tu clave, la app llama a Claude directamente. La clave se guarda cifrada en este móvil.") {
+                    OutlinedTextField(
+                        key, { key = it },
+                        label = { Text("Clave de la API") },
+                        placeholder = { Text("sk-ant-…") },
+                        supportingText = { if (hasKey) Text("Ya hay una guardada. Pega otra para cambiarla.") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (hasKey) TextButton(onClick = { st.apiKey = ""; ping = "Clave borrada: se usará el servidor" }) { Text("Borrar clave") }
                 }
-                OutlinedButton(onClick = {
-                    st.proxyUrl = url; st.appToken = token
-                    if (key.isNotBlank()) st.apiKey = key
+                SettingsSection("Servidor propio (opcional)", "Solo se usa si no hay clave guardada.") {
+                    OutlinedTextField(url, { url = it }, label = { Text("Servidor (proxy)") }, placeholder = { Text(Settings.DEFAULT_PROXY) }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(token, { token = it }, label = { Text("Clave de la app") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                }
+                SettingsSection("PDF final", null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Página de verificación", style = MaterialTheme.typography.titleSmall)
+                            Text("Añade al final una hoja con el origen de cada dato.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Switch(audit, { audit = it })
+                    }
+                }
+                TonalButton("Probar conexión", onClick = {
+                    save()
                     ping = "Probando…"
                     vm.ping { ping = it }
-                }) { Text("Probar conexión") }
-                ping?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }, modifier = Modifier.fillMaxWidth())
+                ping?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Spacer(Modifier.navigationBarsPadding().imePadding().height(24.dp))
             }
-        },
-        confirmButton = {
-            Button(onClick = {
-                st.proxyUrl = url; st.appToken = token; st.auditPage = audit
-                if (key.isNotBlank()) st.apiKey = key
-                onClose()
-            }) { Text("Guardar") }
-        },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } },
-    )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, help: String?, content: @Composable () -> Unit) {
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            help?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            content()
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -209,36 +361,42 @@ fun DoneScreen(vm: MainViewModel, state: UiState) {
     val ctx = LocalContext.current
     val out = state.output ?: return
     fun uri() = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", out)
-    Scaffold(topBar = { TopAppBar(title = { Text("PDF listo") }) }) { pad ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { },
+                navigationIcon = { IconButton(onClick = { vm.go(Screen.SIGN) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a la firma") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+    ) { pad ->
         Column(
-            Modifier.padding(pad).fillMaxSize().padding(24.dp),
+            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Spacer(Modifier.height(24.dp))
-            Image(painterResource(R.drawable.ilus_done), null, Modifier.fillMaxWidth().height(160.dp))
-            Text(out.name, style = MaterialTheme.typography.titleMedium)
-            state.outputNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            Button(onClick = {
+            Image(painterResource(R.drawable.ilus_done), null, Modifier.fillMaxWidth().height(180.dp))
+            Text("Tu PDF está listo", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+            Text(out.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            state.outputNote?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = SmartPdf.fields.reviewText, textAlign = TextAlign.Center)
+            }
+            Spacer(Modifier.height(8.dp))
+            PrimaryButton("Compartir", icon = Icons.Default.Share, modifier = Modifier.fillMaxWidth(), onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "application/pdf"
                     putExtra(Intent.EXTRA_STREAM, uri())
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 ctx.startActivity(Intent.createChooser(send, "Compartir PDF"))
-            }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Share, null)
-                Spacer(Modifier.width(8.dp))
-                Text("Compartir")
-            }
-            OutlinedButton(onClick = {
+            })
+            TonalButton("Abrir", icon = Icons.Default.PictureAsPdf, modifier = Modifier.fillMaxWidth(), onClick = {
                 val view = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri(), "application/pdf")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 runCatching { ctx.startActivity(view) }
-            }, modifier = Modifier.fillMaxWidth()) { Text("Abrir") }
-            TextButton(onClick = { vm.go(Screen.SIGN) }) { Text("Volver a la firma") }
+            })
             TextButton(onClick = { vm.go(Screen.HOME) }) { Text("Ir al inicio") }
         }
     }

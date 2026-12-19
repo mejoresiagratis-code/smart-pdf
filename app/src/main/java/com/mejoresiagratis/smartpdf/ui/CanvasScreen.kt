@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.Image
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.res.painterResource
 import com.mejoresiagratis.smartpdf.R
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -49,7 +51,10 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,7 +77,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Color
+import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +98,6 @@ import com.mejoresiagratis.smartpdf.core.Normalize
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.ValueStatus
-import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
 import com.mejoresiagratis.smartpdf.ui.theme.EmptyRed
 import com.mejoresiagratis.smartpdf.ui.theme.ManualBlue
 import com.mejoresiagratis.smartpdf.ui.theme.OkGreen
@@ -160,12 +167,8 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text(s.pdfName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                        Text("$ready de ${fields.size} listos · ${pending.size} por mirar", style = MaterialTheme.typography.bodySmall)
-                    }
-                },
+                title = { Text(s.pdfName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 navigationIcon = { IconButton(onClick = { vm.go(Screen.HOME) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
                 actions = {
                     IconButton(onClick = { zoom = if (zoom >= 2f) 1f else zoom + 0.5f }) { Icon(Icons.Default.ZoomIn, "Zoom") }
@@ -181,43 +184,71 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
             )
         },
         bottomBar = {
-            BottomAppBar {
-                OutlinedButton(onClick = { if (s.docs.isEmpty()) launchDocs() else showDocs = true }) {
-                    Icon(Icons.Default.Description, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (s.docs.isEmpty()) "Añadir documentos" else "Documentos (${s.docs.size})")
-                }
-                Spacer(Modifier.weight(1f))
-                if (pending.isNotEmpty()) {
-                    IconButton(onClick = { nextPending() }) { Icon(Icons.Default.SkipNext, "Siguiente pendiente") }
-                }
-                Button(onClick = { vm.go(Screen.SIGN) }) {
-                    Icon(Icons.Default.Draw, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Firmar")
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TonalButton(
+                            text = if (s.docs.isEmpty()) "Documentos" else "Docs · ${s.docs.size}",
+                            icon = Icons.Default.Description,
+                            onClick = { if (s.docs.isEmpty()) launchDocs() else showDocs = true },
+                        )
+                        if (pending.isNotEmpty()) {
+                            PrimaryButton(
+                                text = "Revisar (${pending.size})",
+                                trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
+                                onClick = { nextPending() },
+                                modifier = Modifier.weight(1f),
+                            )
+                            FilledTonalIconButton(onClick = { vm.go(Screen.SIGN) }, modifier = Modifier.size(52.dp)) {
+                                Icon(Icons.Default.Draw, "Firmar")
+                            }
+                        } else {
+                            PrimaryButton(text = "Firmar", icon = Icons.Default.Draw, onClick = { vm.go(Screen.SIGN) }, modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
+        Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    if (fields.isNotEmpty()) {
+                        val review = pending.count { values.getValue(it.id).status != ValueStatus.EMPTY }
+                        ProgressSummary(ready, review, pending.size - review, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp))
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
             if (state.busy != null) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(state.busy, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(8.dp))
+                Text(state.busy, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
             val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
             if (reading > 0) {
-                LinearProgressIndicator(Modifier.fillMaxWidth(), color = AiAmber)
-                Text("Claude está leyendo $reading documento(s)…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                AiBanner(
+                    if (reading == 1) "Claude está leyendo 1 documento" else "Claude está leyendo $reading documentos",
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                )
             }
             if (fields.isEmpty() && state.busy == null) {
-                Card(Modifier.fillMaxWidth().padding(8.dp)) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Card(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(R.drawable.ilus_no_fields), null, Modifier.size(width = 88.dp, height = 66.dp))
                         Spacer(Modifier.width(12.dp))
                         Text(
                             "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno, " +
                                 "o usa «Volver a leer los campos con IA» en el menú ⋮.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                         )
                     }
                 }
@@ -305,8 +336,7 @@ private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected:
     Box(
         Modifier
             .boxAt(m, f.box)
-            .background(color.copy(alpha = if (isSelected) 0.35f else 0.14f))
-            .border(if (isSelected) 2.dp else 1.dp, color)
+            .fieldFrame(v.status, color, isSelected)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -340,14 +370,19 @@ private fun FieldSheet(
 
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(field.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusPill(value.status)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Página ${field.box.page + 1} · ${sourceText(field)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(field.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.headlineSmall)
                 val sub = listOf(field.meaning, field.owner.takeIf { it.isNotBlank() }?.let { "de: $it" }).filterNotNull().filter { it.isNotBlank() }
                 if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Página ${field.box.page + 1} · ${sourceText(field)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = { editMeaning = !editMeaning }) { Text(if (editMeaning) "Cerrar" else "Editar qué es") }
         }
@@ -369,10 +404,10 @@ private fun FieldSheet(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
+                PrimaryButton("Guardar", onClick = {
                     onSaveField(field.copy(label = label.trim(), meaning = meaning.trim(), owner = owner.trim(), format = format, type = type, source = if (field.source == FieldSource.ACROFORM) field.source else FieldSource.USER, confidence = 1f))
                     editMeaning = false
-                }) { Text("Guardar") }
+                })
                 OutlinedButton(onClick = onRemove) {
                     Icon(Icons.Default.Delete, null)
                     Spacer(Modifier.width(4.dp))
@@ -383,12 +418,7 @@ private fun FieldSheet(
         }
 
         // --- Valor ---
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(statusColor(value.status), MaterialTheme.shapes.small))
-            Spacer(Modifier.width(6.dp))
-            Text(statusText(value.status), style = MaterialTheme.typography.labelLarge, color = statusColor(value.status))
-        }
-        value.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Review) }
+        value.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = SmartPdf.fields.reviewText) }
 
         when (field.type) {
             FieldType.CHECKBOX, FieldType.RADIO -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -405,17 +435,19 @@ private fun FieldSheet(
                     singleLine = field.type != FieldType.MULTILINE,
                     minLines = if (field.type == FieldType.MULTILINE) 3 else 1,
                     supportingText = { if (field.maxLen > 0) Text("${text.length}/${field.maxLen}") },
+                    shape = MaterialTheme.shapes.medium,
+                    textStyle = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { onValue(text) }, enabled = text != value.value) { Text("Usar este valor") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PrimaryButton("Usar este valor", onClick = { onValue(text) }, enabled = text != value.value)
                     if (value.value.isNotBlank()) TextButton(onClick = { onValue(""); text = "" }) { Text("Vaciar") }
                 }
             }
         }
 
         if (value.candidates.isNotEmpty()) {
-            Text("Encontrado en tus documentos", style = MaterialTheme.typography.labelLarge)
+            Text("Encontrado en tus documentos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, onPick = { onPick(c) }) }
         } else if (session.docs.isEmpty()) {
             Text("Añade documentos (DNI, recibos, escrituras…) y Claude buscará este dato.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -423,11 +455,7 @@ private fun FieldSheet(
         if (field.nearbyText.isNotBlank()) {
             Text("En el PDF: ${field.nearbyText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        OutlinedButton(onClick = onNext, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.SkipNext, null)
-            Spacer(Modifier.width(6.dp))
-            Text("Siguiente pendiente")
-        }
+        TonalButton("Siguiente pendiente", onClick = onNext, icon = Icons.Default.SkipNext, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -443,14 +471,18 @@ private fun sourceText(f: FormField) = when (f.source) {
 private fun CandidateRow(c: Candidate, chosen: Boolean, onPick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
-            .border(if (chosen) 2.dp else 1.dp, if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (chosen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
+            .border(if (chosen) 1.5.dp else 1.dp, if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
             .clickable(onClick = onPick)
-            .padding(12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(c.value.ifBlank { "(vacío)" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (c.valid == false) Text("no válido", color = EmptyRed, style = MaterialTheme.typography.labelSmall)
-            if (c.valid == true) Text("válido", color = OkGreen, style = MaterialTheme.typography.labelSmall)
+            if (chosen) Text("En uso", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            else if (c.valid == false) Text("no válido", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+            else Text("Usar", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             c.evidences.forEach { e ->
@@ -466,28 +498,34 @@ private fun CandidateRow(c: Candidate, chosen: Boolean, onPick: () -> Unit) {
 @Composable
 private fun DocsTray(docs: List<SourceDoc>, onAdd: () -> Unit, onRetry: (String) -> Unit, onRemove: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
-        Text("Documentos", style = MaterialTheme.typography.titleLarge)
-        Text("Claude busca en cada uno todos los datos del formulario y los cruza entre sí.", style = MaterialTheme.typography.bodySmall)
+        Text("Documentos", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(4.dp))
+        Text("Claude busca en cada uno todos los datos del formulario y los cruza entre sí.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.fillMaxWidth().height((docs.size.coerceIn(1, 5) * 64).dp)) {
             items(docs, key = { it.id }) { d ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(d.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(d.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val st = when (d.status) {
                             DocStatus.QUEUED -> "En cola"
                             DocStatus.READING -> "Leyendo…"
                             DocStatus.DONE -> listOf(d.docType, "${d.found} datos").filter { it.isNotBlank() }.joinToString(" · ")
                             DocStatus.ERROR -> "Error: ${d.error}"
                         }
-                        Text(st, style = MaterialTheme.typography.bodySmall, color = if (d.status == DocStatus.ERROR) EmptyRed else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                        Text(st, style = MaterialTheme.typography.bodySmall, color = when (d.status) {
+                            DocStatus.ERROR -> MaterialTheme.colorScheme.error
+                            DocStatus.READING, DocStatus.QUEUED -> SmartPdf.fields.reviewText
+                            DocStatus.DONE -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }, maxLines = 2)
                     }
                     if (d.status == DocStatus.ERROR) IconButton(onClick = { onRetry(d.id) }) { Icon(Icons.Default.Refresh, "Reintentar") }
                     IconButton(onClick = { onRemove(d.id) }) { Icon(Icons.Default.Delete, "Quitar") }
                 }
             }
         }
-        Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("Añadir más documentos") }
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton("Añadir más documentos", onClick = onAdd, icon = Icons.Default.Description, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -510,13 +548,13 @@ private fun FieldList(s: Session, onOpen: (FormField) -> Unit) {
             items(shown, key = { it.id }) { f ->
                 val v = MainViewModel.valueOf(s, f.id)
                 Row(Modifier.fillMaxWidth().clickable { onOpen(f) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(statusColor(v.status), MaterialTheme.shapes.small))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor(v.status)))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(f.label.ifBlank { "Campo sin nombre" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(f.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             (if (f.hidden) "Toca para recuperarlo · " else "") + "p.${f.box.page + 1}" + (if (v.value.isNotBlank()) " · ${v.value}" else ""),
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

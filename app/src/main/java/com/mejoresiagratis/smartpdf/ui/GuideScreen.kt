@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -99,7 +100,7 @@ private fun WelcomeGuide(onClose: () -> Unit) {
     val last = i == STEPS.lastIndex
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
-            Modifier.fillMaxSize().padding(24.dp),
+            Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -131,7 +132,7 @@ private fun WelcomeGuide(onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (i > 0) TextButton(onClick = { i-- }) { Text("Atrás") }
                 Spacer(Modifier.weight(1f))
-                Button(onClick = { if (last) onClose() else i++ }) { Text(if (last) "Empezar" else "Siguiente") }
+                PrimaryButton(if (last) "Empezar" else "Siguiente", onClick = { if (last) onClose() else i++ })
             }
         }
     }
