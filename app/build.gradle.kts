@@ -15,8 +15,8 @@ android {
         applicationId = "com.mejoresiagratis.smartpdf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.0.0-alpha04"
+        versionCode = 5
+        versionName = "2.0.0-alpha05"
 
         // Carpeta del proxy de Claude (la clave de la API vive SOLO en el servidor).
         // Se puede cambiar en Ajustes sin recompilar.

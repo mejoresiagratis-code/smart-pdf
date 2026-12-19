@@ -74,6 +74,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as SmartPdfApp).container
     val settings get() = c.settings
 
+    /** Nombre del proveedor de IA elegido («Claude», «ChatGPT», «Grok»). */
+    val aiName: String get() = c.proxy.providerName
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -130,20 +133,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (cached != null && cached.labeled) {
                     schema = cached
                     if (schema.profile == null) {
-                        _state.update { it.copy(busy = "Claude está viendo qué documento es…") }
+                        _state.update { it.copy(busy = "$aiName está viendo qué documento es…") }
                         schema = schema.copy(profile = runCatching { c.profiler.profile(file, context) }.getOrNull())
                         if (schema.profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                     }
                 } else {
                     val needsLabels = schema.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty()
-                    _state.update { it.copy(busy = "Claude está leyendo el documento…") }
+                    _state.update { it.copy(busy = "$aiName está leyendo el documento…") }
                     // Qué documento es y qué hay que aportar, a la vez que se etiquetan los campos.
                     val base = schema
                     val (labeled, profile) = coroutineScope {
                         val prof = async { runCatching { c.profiler.profile(file, context) }.getOrNull() }
                         val lab = if (!needsLabels) base else runCatching {
                             c.labeler.label(file, base, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
-                                _state.update { s -> s.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
+                                _state.update { s -> s.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                             }
                         }.getOrElse { e ->
                             say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
@@ -198,14 +201,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun relabel() {
         val s = _state.value.session ?: return
         viewModelScope.launch {
-            _state.update { it.copy(busy = "Claude está leyendo los campos…") }
+            _state.update { it.copy(busy = "$aiName está leyendo los campos…") }
             try {
                 val file = File(s.pdfPath)
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
                 val keepUser = s.schema.fields.filter { it.source == FieldSource.USER }
                 val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
                 val labeled = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
-                    _state.update { st -> st.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
+                    _state.update { st -> st.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                 }
                 val profile = s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull()
                 val schema = labeled.copy(fields = labeled.fields + keepUser, profile = profile)

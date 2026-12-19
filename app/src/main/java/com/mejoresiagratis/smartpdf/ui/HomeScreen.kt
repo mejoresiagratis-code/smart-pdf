@@ -60,6 +60,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.mejoresiagratis.smartpdf.data.AiProvider
 import com.mejoresiagratis.smartpdf.data.Settings
 import java.text.DateFormat
 import java.util.Date
@@ -171,7 +173,7 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
             text = {
                 Text(
                     "Para entender el formulario y buscar tus datos, las páginas del PDF y los documentos que añadas se envían " +
-                        "a Claude (Anthropic). Anthropic no los usa para entrenar modelos. " +
+                        "a ${vm.aiName} (${vm.settings.provider.company}). " + privacyNote(vm.settings.provider) + " " +
                         "Las copias se guardan solo en este móvil y se borran al eliminar el trámite."
                 )
             },
@@ -209,7 +211,7 @@ private fun Hero(busy: String?, onOpen: () -> Unit) {
                 color = Color.White,
             )
             Text(
-                "Claude te dice qué va en cada hueco y busca los datos en tus documentos. Tú revisas y firmas.",
+                "La IA te dice qué va en cada hueco y busca los datos en tus documentos. Tú revisas y firmas.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(0xFFD6EEEF),
             )
@@ -243,7 +245,7 @@ private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
     val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
     val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.createdAt))
     val (note, noteColor) = when {
-        reading > 0 -> (if (reading == 1) "Claude está leyendo 1 documento" else "Claude está leyendo $reading documentos") to SmartPdf.fields.reviewText
+        reading > 0 -> (if (reading == 1) "${vm.aiName} está leyendo 1 documento" else "${vm.aiName} está leyendo $reading documentos") to SmartPdf.fields.reviewText
         total > 0 && done == total -> "Todo listo · $date" to MaterialTheme.colorScheme.primary
         total > 0 -> "$done de $total listos · ${total - done} por mirar" to SmartPdf.fields.reviewText
         else -> date to MaterialTheme.colorScheme.onSurfaceVariant
@@ -275,15 +277,19 @@ private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
 @Composable
 private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
     val st = vm.settings
-    var key by remember { mutableStateOf("") }
-    val hasKey = remember { st.direct }
+    var provider by remember { mutableStateOf(st.provider) }
+    var key by remember(provider) { mutableStateOf("") }
+    var hasKey by remember(provider) { mutableStateOf(st.hasKey(provider)) }
+    var model by remember(provider) { mutableStateOf(st.modelFor(provider)) }
     var url by remember { mutableStateOf(st.proxyUrl) }
     var token by remember { mutableStateOf(st.appToken) }
     var audit by remember { mutableStateOf(st.auditPage) }
     var ping by remember { mutableStateOf<String?>(null) }
     fun save() {
         st.proxyUrl = url; st.appToken = token; st.auditPage = audit
-        if (key.isNotBlank()) st.apiKey = key
+        st.provider = provider
+        if (key.isNotBlank()) st.setKey(provider, key)
+        if (provider != AiProvider.CLAUDE) st.setModel(provider, model)
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(
@@ -300,20 +306,43 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                 Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                SettingsSection("Conexión con Claude", "Con tu clave, la app llama a Claude directamente. La clave se guarda cifrada en este móvil.") {
+                SettingsSection("Qué IA usar", "Todas leen el PDF y tus documentos. Cada una con su propia clave, guardada cifrada en este móvil.") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AiProvider.entries.forEach { prov ->
+                            FilterChip(
+                                selected = provider == prov,
+                                onClick = { provider = prov; ping = null },
+                                label = { Text(prov.label) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         key, { key = it },
-                        label = { Text("Clave de la API") },
-                        placeholder = { Text("sk-ant-…") },
+                        label = { Text("Clave de ${provider.label} (${provider.company})") },
+                        placeholder = { Text(provider.keyHint) },
                         supportingText = { if (hasKey) Text("Ya hay una guardada. Pega otra para cambiarla.") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    if (hasKey) TextButton(onClick = { st.apiKey = ""; ping = "Clave borrada: se usará el servidor" }) { Text("Borrar clave") }
+                    if (hasKey) TextButton(onClick = {
+                        st.setKey(provider, ""); hasKey = false
+                        ping = if (provider == AiProvider.CLAUDE) "Clave borrada: se usará el servidor" else "Clave de ${provider.label} borrada"
+                    }) { Text("Borrar clave") }
+                    if (provider != AiProvider.CLAUDE) {
+                        OutlinedTextField(
+                            model, { model = it },
+                            label = { Text("Modelo") },
+                            supportingText = { Text("Cámbialo solo si ${provider.company} saca uno nuevo.") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
-                SettingsSection("Servidor propio (opcional)", "Solo se usa si no hay clave guardada.") {
+                if (provider == AiProvider.CLAUDE) SettingsSection("Servidor propio (opcional)", "Solo con Claude y si no hay clave guardada.") {
                     OutlinedTextField(url, { url = it }, label = { Text("Servidor (proxy)") }, placeholder = { Text(Settings.DEFAULT_PROXY) }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(token, { token = it }, label = { Text("Clave de la app") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 }
@@ -400,4 +429,11 @@ fun DoneScreen(vm: MainViewModel, state: UiState) {
             TextButton(onClick = { vm.go(Screen.HOME) }) { Text("Ir al inicio") }
         }
     }
+}
+
+/** Una frase sobre qué hace cada empresa con los datos que le manda la app. */
+fun privacyNote(p: AiProvider): String = when (p) {
+    AiProvider.CLAUDE -> "Anthropic no usa los datos de su API para entrenar modelos."
+    AiProvider.OPENAI -> "OpenAI no usa por defecto los datos de su API para entrenar modelos, y la app le pide no guardarlos."
+    AiProvider.GROK -> "Consulta en xAI cómo trata los datos que recibe su API."
 }

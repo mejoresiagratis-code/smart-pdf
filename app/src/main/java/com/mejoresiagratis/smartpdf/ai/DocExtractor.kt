@@ -82,7 +82,7 @@ class DocExtractor(private val proxy: ClaudeProxy) {
         val pages = runCatching {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> r.pageCount } }
         }.getOrDefault(0)
-        if (pages in 1..MAX_PDF_PAGES && file.length() < 20L * 1024 * 1024) {
+        if (proxy.acceptsPdf && pages in 1..MAX_PDF_PAGES && file.length() < 20L * 1024 * 1024) {
             return listOf(Block.Pdf(Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)))
         }
         val out = mutableListOf<Block>()

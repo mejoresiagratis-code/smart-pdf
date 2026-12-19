@@ -233,7 +233,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
             val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
             if (reading > 0) {
                 AiBanner(
-                    if (reading == 1) "Claude está leyendo 1 documento" else "Claude está leyendo $reading documentos",
+                    if (reading == 1) "${vm.aiName} está leyendo 1 documento" else "${vm.aiName} está leyendo $reading documentos",
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
             }
@@ -323,8 +323,8 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
             title = { Text("Antes de enviar documentos") },
             text = {
                 Text(
-                    "Para encontrar los datos, los documentos que elijas se envían cifrados a la IA de Anthropic (Claude). No se usan para entrenar modelos. Las copias se guardan solo en este móvil " +
-                        "y puedes borrarlas al eliminar el trámite."
+                    "Para encontrar los datos, los documentos que elijas se envían cifrados a ${vm.aiName} (${vm.settings.provider.company}). " +
+                        privacyNote(vm.settings.provider) + " Las copias se guardan solo en este móvil y puedes borrarlas al eliminar el trámite."
                 )
             },
             confirmButton = {
@@ -466,7 +466,7 @@ private fun FieldSheet(
             Text("Encontrado en tus documentos", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, onPick = { onPick(c) }) }
         } else if (session.docs.isEmpty()) {
-            Text("Añade documentos (DNI, recibos, escrituras…) y Claude buscará este dato.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Añade documentos (DNI, recibos, escrituras…) y la IA buscará este dato.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (field.nearbyText.isNotBlank()) {
             Text("En el PDF: ${field.nearbyText}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -516,7 +516,7 @@ private fun DocsTray(docs: List<SourceDoc>, onAdd: () -> Unit, onRetry: (String)
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
         Text("Documentos", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(4.dp))
-        Text("Claude busca en cada uno todos los datos del formulario y los cruza entre sí.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("La IA busca en cada uno todos los datos del formulario y los cruza entre sí.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(8.dp))
         LazyColumn(Modifier.fillMaxWidth().height((docs.size.coerceIn(1, 5) * 64).dp)) {
             items(docs, key = { it.id }) { d ->
