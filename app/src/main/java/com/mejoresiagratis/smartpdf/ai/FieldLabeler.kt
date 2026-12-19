@@ -284,7 +284,10 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
             «El solicitante», «Firma del interesado», recuadro de firma…), con su caja en píxeles
             absolutos cubriendo el espacio libre donde va la firma, no el texto. Suelen estar junto a la
             fecha y el lugar de firma («En … a … de … de …»): mira ahí primero. kind es «signature» o
-            «initials». Si no hay ninguno en la página, devuelve una lista vacía.
+            «initials». En contratos suelen ir bajo el nombre de cada parte, tras «en prueba de
+            conformidad, firman…». NO marques la palabra «firma» cuando va dentro de un párrafo («en la
+            fecha de su firma», «antes de la firma del contrato»): eso no es un sitio para firmar.
+            No marques firmas o sellos que ya están puestos. Si no hay ninguno, devuelve una lista vacía.
         """.trimIndent()
 
         private val TODAY_PARTS = setOf("full", "day", "month", "month_name", "year")

@@ -158,7 +158,7 @@ object FormSmarts {
      */
     fun signSpotsNearDates(fields: List<FormField>, spots: List<SignSpot>, pageSizes: List<PageSize>): List<SignSpot> {
         val out = mutableListOf<SignSpot>()
-        val dates = fields.filter { !it.hidden && it.today == "full" }
+        val dates = fields.filter { !it.hidden && it.today.isNotEmpty() }
         for ((k, f) in dates.withIndex()) {
             val size = pageSizes.getOrNull(f.box.page) ?: continue
             val all = spots + out
