@@ -1,0 +1,174 @@
+package com.mejoresiagratis.smartpdf.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.mejoresiagratis.smartpdf.core.ValueStatus
+import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
+
+/*
+ * Piezas comunes del estilo «Papel, tinta y sello»: botones píldora de 52 dp, barra de progreso
+ * por estados, aviso ámbar de IA y etiqueta de estado. Las pantallas usan estas piezas para que
+ * todo se vea igual.
+ */
+
+val PillShape = RoundedCornerShape(50)
+private val ButtonHeight = 52.dp
+private val ButtonPadding = PaddingValues(horizontal = 22.dp)
+
+@Composable
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    trailingIcon: ImageVector? = null,
+) {
+    Button(
+        onClick = onClick, enabled = enabled, shape = PillShape, contentPadding = ButtonPadding,
+        modifier = modifier.heightIn(min = ButtonHeight),
+    ) { ButtonContent(text, icon, trailingIcon) }
+}
+
+@Composable
+fun TonalButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    FilledTonalButton(
+        onClick = onClick, enabled = enabled, shape = PillShape, contentPadding = PaddingValues(horizontal = 18.dp),
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.primary,
+        ),
+        modifier = modifier.heightIn(min = ButtonHeight),
+    ) { ButtonContent(text, icon, null) }
+}
+
+@Composable
+private fun RowScope.ButtonContent(text: String, icon: ImageVector?, trailingIcon: ImageVector?) {
+    if (icon != null) {
+        Icon(icon, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+    }
+    Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (trailingIcon != null) {
+        Spacer(Modifier.width(6.dp))
+        Icon(trailingIcon, null, Modifier.size(20.dp))
+    }
+}
+
+/** Barra segmentada: listos (tinta), por revisar (ámbar), vacíos (gris cálido). */
+@Composable
+fun ProgressSegments(ready: Int, review: Int, empty: Int, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+    val f = SmartPdf.fields
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    Row(
+        modifier.fillMaxWidth().height(height).clip(PillShape).background(track),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (ready > 0) Box(Modifier.weight(ready.toFloat()).height(height).background(f.ready))
+        if (review > 0) Box(Modifier.weight(review.toFloat()).height(height).background(f.review))
+        if (empty > 0) Box(Modifier.weight(empty.toFloat()).height(height).background(track))
+    }
+}
+
+/** Resumen «12 de 18 listos · 4 revisar · 2 vacíos» con su barra. */
+@Composable
+fun ProgressSummary(ready: Int, review: Int, empty: Int, modifier: Modifier = Modifier) {
+    val total = ready + review + empty
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("$ready de $total listos", style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            val rest = listOfNotNull(
+                review.takeIf { it > 0 }?.let { "$it revisar" },
+                empty.takeIf { it > 0 }?.let { "$it vacíos" },
+            )
+            if (rest.isNotEmpty()) Text(rest.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = SmartPdf.fields.reviewText)
+        }
+        ProgressSegments(ready, review, empty)
+    }
+}
+
+/** Aviso ámbar: solo cuando la IA trabaja o algo pide atención. */
+@Composable
+fun AiBanner(text: String, modifier: Modifier = Modifier) {
+    val f = SmartPdf.fields
+    Row(
+        modifier.clip(RoundedCornerShape(16.dp)).background(f.aiBg).padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(f.review))
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = f.aiText)
+    }
+}
+
+/** Etiqueta de estado de un campo. */
+@Composable
+fun StatusPill(s: ValueStatus) {
+    val f = SmartPdf.fields
+    val (bg, fg) = when (s) {
+        ValueStatus.CONFIRMED, ValueStatus.MANUAL -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
+        ValueStatus.EMPTY -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+        else -> f.aiBg to f.aiText
+    }
+    Text(
+        statusText(s), style = MaterialTheme.typography.labelMedium, color = fg,
+        modifier = Modifier.clip(PillShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
+/** Marco de un hueco en el PDF: se distingue por forma además de por color. */
+fun Modifier.fieldFrame(s: ValueStatus, color: Color, selected: Boolean): Modifier = drawBehind {
+    val r = CornerRadius(3.dp.toPx())
+    val fill = when (s) {
+        ValueStatus.EMPTY, ValueStatus.MANUAL -> if (selected) 0.18f else 0f
+        ValueStatus.CONFIRMED -> if (selected) 0.30f else 0.12f
+        else -> if (selected) 0.35f else 0.20f
+    }
+    if (fill > 0f) drawRoundRect(color.copy(alpha = fill), cornerRadius = r)
+    val w = when {
+        selected -> 2.5.dp.toPx()
+        s == ValueStatus.SINGLE || s == ValueStatus.CONFLICT || s == ValueStatus.INVALID -> 2.dp.toPx()
+        else -> 1.5.dp.toPx()
+    }
+    val dash = if (s == ValueStatus.EMPTY) PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx())) else null
+    drawRoundRect(color, cornerRadius = r, style = Stroke(width = w, pathEffect = dash))
+}

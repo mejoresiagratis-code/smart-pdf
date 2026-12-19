@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -77,6 +78,13 @@ import com.mejoresiagratis.smartpdf.sign.SignatureData
 import com.mejoresiagratis.smartpdf.sign.SignatureEraserDialog
 import com.mejoresiagratis.smartpdf.sign.SignatureProcessor
 import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
+import com.mejoresiagratis.smartpdf.ui.theme.Review
+import com.mejoresiagratis.smartpdf.ui.theme.SealInk
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.font.FontWeight
 import java.io.File
 
 private val INK = AColor.rgb(20, 30, 90)
@@ -115,19 +123,29 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
         topBar = {
             TopAppBar(
                 title = { Text("Firmar") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 navigationIcon = { IconButton(onClick = { vm.go(Screen.CANVAS) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
                 actions = { TextButton(onClick = { zoom = if (zoom >= 2f) 1f else zoom + 0.5f }) { Text("${(zoom * 100).toInt()}%") } },
             )
         },
         bottomBar = {
-            BottomAppBar {
-                if (free.isNotEmpty()) {
-                    OutlinedButton(onClick = { if (state.signature == null) capture = false else vm.signAllSpots() }) {
-                        Text("Firmar en los ${free.size} huecos")
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (free.isNotEmpty()) {
+                            TonalButton(
+                                text = if (free.size == 1) "Firmar el hueco" else "Firmar los ${free.size}",
+                                onClick = { if (state.signature == null) capture = false else vm.signAllSpots() },
+                            )
+                        }
+                        PrimaryButton("Generar PDF", onClick = { vm.generate() }, enabled = state.busy == null, modifier = Modifier.weight(1f))
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                Button(onClick = { vm.generate() }, enabled = state.busy == null) { Text("Generar PDF") }
             }
         },
     ) { pad ->
@@ -202,8 +220,8 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                 free.filter { it.box.page == m.page }.forEach { sp ->
                     Box(
                         Modifier.boxAt(m, sp.box, minDp = 24f)
-                            .background(AiAmber.copy(alpha = 0.18f))
-                            .border(1.5.dp, AiAmber)
+                            .background(AiAmber.copy(alpha = 0.18f), RoundedCornerShape(3.dp))
+                            .border(1.5.dp, Review, RoundedCornerShape(3.dp))
                             .clickable {
                                 if (needSignatureFor(sp.kind)) capture = sp.kind == SpotKind.INITIALS
                                 else vm.addPlacement(sp.box, sp.kind)
@@ -212,7 +230,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                     ) {
                         Text(
                             when (sp.kind) { SpotKind.SIGNATURE -> "Firma aquí"; SpotKind.INITIALS -> "Iniciales"; SpotKind.DATE -> "Fecha" },
-                            fontSize = 10.sp, color = Color(0xFF6B4500),
+                            fontSize = 10.sp, color = SealInk, fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
