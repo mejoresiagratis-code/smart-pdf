@@ -3,6 +3,7 @@ package com.mejoresiagratis.smartpdf.ui
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
@@ -44,11 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.mejoresiagratis.smartpdf.R
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.mejoresiagratis.smartpdf.data.Settings
-import com.mejoresiagratis.smartpdf.ui.theme.OkGreen
 import java.text.DateFormat
 import java.util.Date
 
@@ -71,6 +72,9 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
         Column(Modifier.padding(pad).fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.sessions.isEmpty()) {
+                        Image(painterResource(R.drawable.ilus_empty_pdf), null, Modifier.fillMaxWidth().height(140.dp))
+                    }
                     Text("Rellena y firma cualquier PDF", style = MaterialTheme.typography.titleLarge)
                     Text(
                         "Abre el formulario, Claude te dice qué va en cada hueco, añades tus documentos y él busca los datos. " +
@@ -189,7 +193,7 @@ fun DoneScreen(vm: MainViewModel, state: UiState) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(24.dp))
-            Icon(Icons.Default.CheckCircle, null, tint = OkGreen, modifier = Modifier.width(72.dp).height(72.dp))
+            Image(painterResource(R.drawable.ilus_done), null, Modifier.fillMaxWidth().height(160.dp))
             Text(out.name, style = MaterialTheme.typography.titleMedium)
             state.outputNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             Button(onClick = {

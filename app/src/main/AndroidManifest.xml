@@ -7,13 +7,14 @@
         android:name=".SmartPdfApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.SmartPdf">
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
+            android:theme="@style/Theme.SmartPDF.Splash"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>

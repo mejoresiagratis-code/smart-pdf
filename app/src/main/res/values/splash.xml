@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Pantalla de inicio (SplashScreen API, Android 12+ y compat desde 26).
+  Requiere: implementation("androidx.core:core-splashscreen:1.0.1")
+  En el Manifest: android:theme="@style/Theme.SmartPDF.Splash" en <application> o en MainActivity,
+  y en MainActivity.onCreate(): installSplashScreen() antes de super.onCreate().
+  Cambia postSplashScreenTheme por el tema real de la app.
+-->
+<resources>
+    <style name="Theme.SmartPDF.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.SmartPdf</item>
+    </style>
+</resources>
