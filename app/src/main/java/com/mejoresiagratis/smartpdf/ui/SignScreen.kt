@@ -12,6 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.AlertDialog
@@ -44,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -94,7 +98,12 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
 
     val sigImg = remember(state.signature) { state.signature?.let { decode(it) } }
     val iniImg = remember(state.initials) { state.initials?.let { decode(it) } }
-    val free = s.spots.filter { sp -> s.placements.none { PdfOverlap.near(it.box, sp.box) } }
+    // Los huecos detectados solo se muestran si la persona lo pide: la detección falla a menudo.
+    var showSpots by remember(s.id) { mutableStateOf(false) }
+    val free = if (!showSpots) emptyList() else s.spots.filter { sp -> s.placements.none { PdfOverlap.near(it.box, sp.box) } }
+
+    // Sin firma guardada, lo primero es crearla (a mano o desde una foto).
+    LaunchedEffect(Unit) { if (state.signature == null) capture = false }
 
     fun needSignatureFor(kind: SpotKind): Boolean = when (kind) {
         SpotKind.SIGNATURE -> state.signature == null
@@ -124,7 +133,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             if (state.busy != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            // Firma guardada y modo de colocación
+            // Firma guardada, modo de colocación y deshacer
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(width = 110.dp, height = 44.dp)
@@ -136,17 +145,30 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                     if (sigImg != null) Image(sigImg, "Tu firma", Modifier.padding(4.dp).fillMaxSize(), contentScale = ContentScale.Fit)
                     else Text("Crear firma", style = MaterialTheme.typography.labelMedium)
                 }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilterChip(mode == SpotKind.SIGNATURE, { mode = SpotKind.SIGNATURE }, { Text("Firma") })
-                        FilterChip(mode == SpotKind.INITIALS, { mode = SpotKind.INITIALS; if (state.initials == null) capture = true }, { Text("Iniciales") })
-                        FilterChip(mode == SpotKind.DATE, { mode = SpotKind.DATE }, { Text("Fecha") })
-                    }
-                    Text("Mantén pulsado donde quieras ponerla", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                TextButton(onClick = { capture = false }) { Text(if (sigImg != null) "Cambiar" else "Crear") }
                 if (sigImg != null) TextButton(onClick = { retouch = true }) { Text("Retocar") }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = { vm.undoPlacement() }, enabled = state.undoSteps > 0) {
+                    Icon(Icons.AutoMirrored.Filled.Undo, "Deshacer")
+                }
             }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(mode == SpotKind.SIGNATURE, { mode = SpotKind.SIGNATURE }, { Text("Firma") })
+                FilterChip(mode == SpotKind.INITIALS, { mode = SpotKind.INITIALS; if (state.initials == null) capture = true }, { Text("Iniciales") })
+                FilterChip(mode == SpotKind.DATE, { mode = SpotKind.DATE }, { Text("Fecha") })
+                if (s.spots.isNotEmpty()) {
+                    FilterChip(showSpots, { showSpots = !showSpots }, { Text("Detectar huecos de firma (${s.spots.size})") })
+                }
+            }
+            Text(
+                "Mantén pulsado en la página donde quieras ponerla",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
 
             PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom) { m ->
                 Box(
@@ -172,7 +194,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                     val shown = if (f.type == FieldType.CHECKBOX || f.type == FieldType.RADIO) (if (Merger.truthy(v)) "X" else "") else v
                     if (shown.isNotBlank()) {
                         Box(Modifier.boxAt(m, f.box), contentAlignment = Alignment.CenterStart) {
-                            Text(shown, fontSize = (f.box.h * m.scale * 0.6f).coerceIn(6f, 13f).sp, maxLines = 1, overflow = TextOverflow.Clip, color = Color(0xFF0D1B2A))
+                            BoxText(shown, f.box.h, m)
                         }
                     }
                 }
@@ -275,7 +297,7 @@ private fun PlacedItem(
         contentAlignment = Alignment.Center,
     ) {
         if (pl.kind == SpotKind.DATE) {
-            Text(pl.text, fontSize = (box.h * m.scale * 0.7f).coerceIn(7f, 16f).sp, color = Color(0xFF0D1B2A))
+            BoxText(pl.text, box.h, m, maxSp = 16f, minSp = 7f, scale = 0.7f)
         } else if (image != null) {
             Image(image, "Firma", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }

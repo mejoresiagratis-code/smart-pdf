@@ -297,16 +297,7 @@ private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected:
             f.type == FieldType.CHECKBOX || f.type == FieldType.RADIO -> if (Merger.truthy(v.value)) "✓" else ""
             else -> v.value
         }
-        if (shown.isNotBlank()) {
-            Text(
-                shown,
-                fontSize = (f.box.h * m.scale * 0.6f).coerceIn(7f, 14f).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-                color = Color(0xFF0D1B2A),
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-        }
+        if (shown.isNotBlank()) BoxText(shown, f.box.h, m)
     }
 }
 

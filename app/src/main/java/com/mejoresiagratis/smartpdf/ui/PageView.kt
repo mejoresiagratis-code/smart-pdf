@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mejoresiagratis.smartpdf.core.Box as PdfBox
 import com.mejoresiagratis.smartpdf.core.PageSize
 import com.mejoresiagratis.smartpdf.pdf.PdfPageRenderer
@@ -133,3 +134,30 @@ fun PdfPages(
 fun Modifier.boxAt(m: PageMapper, b: PdfBox, minDp: Float = 12f): Modifier =
     this.offset(x = m.x(b.x), y = m.y(b.y))
         .size(width = maxOf(m.x(b.w), minDp.dp), height = maxOf(m.y(b.h), minDp.dp))
+
+/**
+ * Texto de un valor dentro de su caja. El estilo por defecto de Material trae un interlineado de
+ * 24 sp: con letra pequeña la línea es más alta que la caja y el texto se pintaba abajo del todo.
+ * Aquí el interlineado se ajusta a la letra y se quita el relleno de fuente.
+ */
+@Composable
+fun BoxText(text: String, boxHeightPt: Float, m: PageMapper, maxSp: Float = 13f, minSp: Float = 6f, scale: Float = 0.62f) {
+    val size = (boxHeightPt * m.scale * scale).coerceIn(minSp, maxSp)
+    Text(
+        text,
+        style = androidx.compose.ui.text.TextStyle(
+            fontSize = size.sp,
+            lineHeight = (size * 1.15f).sp,
+            color = Color(0xFF0D1B2A),
+            platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+            ),
+        ),
+        maxLines = 1,
+        softWrap = false,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Clip,
+        modifier = Modifier.padding(horizontal = 2.dp),
+    )
+}

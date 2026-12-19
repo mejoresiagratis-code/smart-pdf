@@ -53,6 +53,8 @@ data class UiState(
     val initials: SignatureData? = null,
     val output: File? = null,
     val outputNote: String? = null,
+    /** Pasos de firma que se pueden deshacer. */
+    val undoSteps: Int = 0,
 )
 
 /**
@@ -133,7 +135,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     createdAt = System.currentTimeMillis(),
                 )
                 persist(session)
-                _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null) }
+                undo.clear()
+                _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null, undoSteps = 0) }
                 when {
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
                     schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
@@ -149,7 +152,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openSession(id: String) {
         viewModelScope.launch {
             val s = withContext(Dispatchers.IO) { c.storage.load(id) } ?: return@launch say("No se encontró el trámite")
-            _state.update { it.copy(session = s, screen = Screen.CANVAS, output = null) }
+            undo.clear()
+            _state.update { it.copy(session = s, screen = Screen.CANVAS, output = null, undoSteps = 0) }
         }
     }
 
@@ -344,13 +348,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val undo = ArrayDeque<List<Placement>>()
+
+    private fun pushUndo() {
+        val cur = _state.value.session?.placements ?: return
+        undo.addLast(cur)
+        if (undo.size > 50) undo.removeFirst()
+        _state.update { it.copy(undoSteps = undo.size) }
+    }
+
+    fun undoPlacement() {
+        val prev = undo.removeLastOrNull() ?: return
+        _state.update { it.copy(undoSteps = undo.size) }
+        mutate { it.copy(placements = prev) }
+    }
+
     fun addPlacement(box: Box, kind: SpotKind) {
+        pushUndo()
         val text = if (kind == SpotKind.DATE) SimpleDateFormat("dd/MM/yyyy", Locale("es", "ES")).format(Date()) else ""
         mutate { s -> s.copy(placements = s.placements + Placement("p" + UUID.randomUUID().toString().take(6), box, kind, text)) }
     }
 
     /** «Firmar en todos»: una firma en cada hueco sugerido que no tenga ya una. */
     fun signAllSpots() {
+        pushUndo()
         mutate { s ->
             val add = s.spots.filter { sp -> s.placements.none { PdfOverlap.near(it.box, sp.box) } }.map { sp ->
                 val text = if (sp.kind == SpotKind.DATE) SimpleDateFormat("dd/MM/yyyy", Locale("es", "ES")).format(Date()) else ""
@@ -360,8 +381,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun movePlacement(id: String, box: Box) = mutate { s -> s.copy(placements = s.placements.map { if (it.id == id) it.copy(box = box) else it }) }
-    fun removePlacement(id: String) = mutate { s -> s.copy(placements = s.placements.filter { it.id != id }) }
+    fun movePlacement(id: String, box: Box) { pushUndo(); mutateMove(id, box) }
+    private fun mutateMove(id: String, box: Box) = mutate { s -> s.copy(placements = s.placements.map { if (it.id == id) it.copy(box = box) else it }) }
+    fun removePlacement(id: String) { pushUndo(); mutateRemove(id) }
+    private fun mutateRemove(id: String) = mutate { s -> s.copy(placements = s.placements.filter { it.id != id }) }
 
     fun generate() {
         val s = _state.value.session ?: return
