@@ -150,7 +150,7 @@ fun StatusPill(s: ValueStatus) {
         else -> f.aiBg to f.aiText
     }
     Text(
-        statusText(s), style = MaterialTheme.typography.labelMedium, color = fg,
+        shortStatusText(s), style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1,
         modifier = Modifier.clip(PillShape).background(bg).padding(horizontal = 10.dp, vertical = 4.dp),
     )
 }
@@ -171,4 +171,52 @@ fun Modifier.fieldFrame(s: ValueStatus, color: Color, selected: Boolean): Modifi
     }
     val dash = if (s == ValueStatus.EMPTY) PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx())) else null
     drawRoundRect(color, cornerRadius = r, style = Stroke(width = w, pathEffect = dash))
+}
+
+/** Texto corto para la etiqueta de estado: nunca parte la cabecera de una ficha. */
+fun shortStatusText(s: ValueStatus): String = when (s) {
+    ValueStatus.EMPTY -> "Vacío"
+    ValueStatus.CONFIRMED -> "Listo"
+    ValueStatus.MANUAL -> "Escrito por ti"
+    ValueStatus.SINGLE, ValueStatus.CONFLICT, ValueStatus.INVALID -> "Revisar"
+}
+
+/** Por qué hay que revisar un valor, en una frase. */
+fun statusReason(s: ValueStatus): String? = when (s) {
+    ValueStatus.SINGLE -> "Solo aparece en un documento. Compruébalo antes de firmar."
+    ValueStatus.CONFLICT -> "Tus documentos dicen cosas distintas. Elige el valor correcto."
+    ValueStatus.INVALID -> "El valor no tiene el formato esperado."
+    else -> null
+}
+
+/** Cabecera común de las hojas inferiores: título, ayuda opcional y acción a la derecha. */
+@Composable
+fun SheetTitle(title: String, help: String? = null, action: (@Composable () -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (action != null) action()
+        }
+        if (help != null) Text(help, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Título pequeño de sección dentro de una hoja. */
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
+}
+
+/** Aviso dentro de una hoja: ámbar para revisar, neutro para información. */
+@Composable
+fun Notice(text: String, warn: Boolean = true, modifier: Modifier = Modifier) {
+    val f = SmartPdf.fields
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (warn) f.aiText else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(if (warn) f.aiBg else MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    )
 }
