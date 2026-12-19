@@ -245,7 +245,7 @@ private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
     val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
     val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.createdAt))
     val (note, noteColor) = when {
-        reading > 0 -> (if (reading == 1) "${vm.aiName} está leyendo 1 documento" else "${vm.aiName} está leyendo $reading documentos") to SmartPdf.fields.reviewText
+        reading > 0 -> (if (reading == 1) "La IA está leyendo 1 documento" else "La IA está leyendo $reading documentos") to SmartPdf.fields.reviewText
         total > 0 && done == total -> "Todo listo · $date" to MaterialTheme.colorScheme.primary
         total > 0 -> "$done de $total listos · ${total - done} por mirar" to SmartPdf.fields.reviewText
         else -> date to MaterialTheme.colorScheme.onSurfaceVariant
