@@ -55,7 +55,11 @@ data class UiState(
     val outputNote: String? = null,
     /** Pasos de firma que se pueden deshacer. */
     val undoSteps: Int = 0,
+    /** Guía visible: la de bienvenida (primer arranque) o la ficha de ayuda. */
+    val guide: Guide? = null,
 )
+
+enum class Guide { WELCOME, HELP }
 
 /**
  * Un único ViewModel para toda la app: el estado de un trámite es uno solo y se guarda en disco
@@ -73,6 +77,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val lock = Mutex()
 
     init {
+        if (!settings.onboardingSeen) _state.update { it.copy(guide = Guide.WELCOME) }
         refreshSessions()
         loadSignatures()
     }
@@ -82,6 +87,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val list = withContext(Dispatchers.IO) { c.storage.list() }
             _state.update { it.copy(sessions = list) }
         }
+    }
+
+    fun openHelp() = _state.update { it.copy(guide = Guide.HELP) }
+    fun closeGuide() {
+        settings.onboardingSeen = true
+        _state.update { it.copy(guide = null) }
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }

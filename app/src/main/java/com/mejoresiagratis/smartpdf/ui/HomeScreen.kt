@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
@@ -68,7 +69,10 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
         topBar = {
             TopAppBar(
                 title = { Text("SmartPDF") },
-                actions = { IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Ajustes") } },
+                actions = {
+                    IconButton(onClick = { vm.openHelp() }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Ayuda") }
+                    IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Ajustes") }
+                },
             )
         },
     ) { pad ->

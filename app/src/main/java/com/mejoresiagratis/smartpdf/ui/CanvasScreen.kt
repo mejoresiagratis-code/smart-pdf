@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.Image
+import androidx.compose.material3.Card
+import androidx.compose.ui.res.painterResource
+import com.mejoresiagratis.smartpdf.R
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -204,6 +208,19 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
             if (reading > 0) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = AiAmber)
                 Text("Claude está leyendo $reading documento(s)…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+            if (fields.isEmpty() && state.busy == null) {
+                Card(Modifier.fillMaxWidth().padding(8.dp)) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.ilus_no_fields), null, Modifier.size(width = 88.dp, height = 66.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno, " +
+                                "o usa «Volver a leer los campos con IA» en el menú ⋮.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
             PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom, listState = listState) { m ->
                 // Capa de toques: mantener pulsado añade un hueco donde no lo hay
