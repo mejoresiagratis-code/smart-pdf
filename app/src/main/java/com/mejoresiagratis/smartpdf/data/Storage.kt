@@ -44,6 +44,11 @@ class Settings(context: Context) {
         get() = p.getBoolean("audit_page", false)
         set(v) = p.edit().putBoolean("audit_page", v).apply()
 
+    /** Ya se mostró la guía de bienvenida (primer arranque). */
+    var onboardingSeen: Boolean
+        get() = p.getBoolean("onboarding_seen", false)
+        set(v) = p.edit().putBoolean("onboarding_seen", v).apply()
+
     companion object {
         val DEFAULT_PROXY: String = BuildConfig.PROXY_BASE_URL
     }
