@@ -9,8 +9,10 @@
     <color name="brand_tint_2">#BFE0E1</color>
     <color name="brand_amber">#F2A33A</color>       <!-- acento IA / pendiente -->
     <color name="brand_amber_dark">#A85700</color>  <!-- texto sobre ámbar claro -->
+    <color name="paper">#F6F7F5</color>        <!-- fondo de la app -->
+    <color name="graphite">#10201F</color>     <!-- texto -->
     <color name="field_ok">#0B5D63</color>
-    <color name="field_review">#C46A00</color>
-    <color name="field_empty">#B3261E</color>
+    <color name="field_review">#B86200</color>
+    <color name="field_empty">#A3352C</color>
     <color name="splash_background">#0B5D63</color>
 </resources>
