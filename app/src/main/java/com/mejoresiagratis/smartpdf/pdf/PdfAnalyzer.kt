@@ -1,0 +1,440 @@
+package com.mejoresiagratis.smartpdf.pdf
+
+import android.graphics.Path
+import android.graphics.PointF
+import com.mejoresiagratis.smartpdf.core.Box
+import com.mejoresiagratis.smartpdf.core.FieldSource
+import com.mejoresiagratis.smartpdf.core.FieldType
+import com.mejoresiagratis.smartpdf.core.FormField
+import com.mejoresiagratis.smartpdf.core.FormSchema
+import com.mejoresiagratis.smartpdf.core.Normalize
+import com.mejoresiagratis.smartpdf.core.PageGeom
+import com.mejoresiagratis.smartpdf.core.PageSize
+import com.mejoresiagratis.smartpdf.core.SignSpot
+import com.mejoresiagratis.smartpdf.core.SpotKind
+import com.mejoresiagratis.smartpdf.core.SpotSource
+import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
+import com.tom_roush.pdfbox.cos.COSName
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.PDPage
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImage
+import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationWidget
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDButton
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDCheckBox
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDChoice
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDSignatureField
+import com.tom_roush.pdfbox.pdmodel.interactive.form.PDTextField
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
+import java.io.File
+import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** Una palabra de la capa de texto, en coordenadas «como se ve». */
+data class Word(val page: Int, val text: String, val x: Float, val y: Float, val w: Float, val h: Float) {
+    val right get() = x + w
+    val bottom get() = y + h
+    val cy get() = y + h / 2f
+}
+
+data class Analysis(
+    val schema: FormSchema,
+    val spots: List<SignSpot>,
+    val words: List<Word>,
+    /** Páginas sin capa de texto (probablemente escaneadas): necesitan la visión de Claude. */
+    val pagesWithoutText: List<Int>,
+    val isXfa: Boolean,
+    val encrypted: Boolean,
+)
+
+/**
+ * Lee cualquier PDF y propone qué hay que rellenar **sin IA**: las posiciones salen siempre del
+ * propio PDF. Claude solo interpreta después qué significa cada campo ([com.mejoresiagratis.smartpdf.ai.FieldLabeler]).
+ *
+ *  1. AcroForm: campos reales con su tipo, opciones, estados de casilla y tooltip.
+ *  2. PDF plano: líneas «____», puntos «.....», rayas y cajas dibujadas, casillas vacías
+ *     y etiquetas «Nombre:» seguidas de un hueco.
+ *  3. Huecos de firma: campos /Sig y pistas de texto («Firma», «Fdo.»…).
+ */
+class PdfAnalyzer {
+
+    fun analyze(file: File): Analysis {
+        val hash = sha256(file)
+        PDDocument.load(file).use { doc ->
+            val encrypted = doc.isEncrypted
+            if (encrypted) runCatching { doc.isAllSecurityToBeRemoved = true }
+            val pages = doc.pages.toList()
+            val geoms = pages.map { geomOf(it) }
+            val words = extractWords(doc)
+            val byPage = words.groupBy { it.page }
+            val acro = doc.documentCatalog.acroForm
+            val isXfa = acro?.cosObject?.getDictionaryObject(COSName.getPDFName("XFA")) != null
+
+            val fields = mutableListOf<FormField>()
+            val spots = mutableListOf<SignSpot>()
+
+            // 1) AcroForm
+            if (acro != null) readAcroForm(doc, pages, geoms, fields, spots)
+
+            // 2) Huecos de firma por texto y detección en PDF plano
+            val pageCount = pages.size
+            for (p in 0 until pageCount) {
+                val pw = byPage[p].orEmpty()
+                val g = geoms[p]
+                val vec = runCatching { VectorScan(pages[p], g, p).also { it.processPage(pages[p]) } }.getOrNull()
+                val cues = signatureCues(p, pw, vec?.lines.orEmpty(), g)
+                for (c in cues) if (spots.none { overlaps(it.box, c.box, 0.3f) }) spots += c
+
+                val pageHasAcroFields = fields.any { it.box.page == p && it.source == FieldSource.ACROFORM }
+                if (!pageHasAcroFields) {
+                    val flat = detectFlat(p, pw, vec, g, spots.filter { it.box.page == p })
+                    fields += flat
+                }
+            }
+
+            // Texto cercano y etiqueta provisional para cada campo
+            val withContext = fields.map { f ->
+                val near = nearbyText(f.box, byPage[f.box.page].orEmpty())
+                val provisional = f.label.ifBlank { provisionalLabel(near) }
+                f.copy(nearbyText = (f.nearbyText + " " + near).trim(), label = provisional)
+            }
+
+            val ordered = withContext
+                .sortedWith(compareBy<FormField> { it.box.page }.thenBy { (it.box.y / 6f).toInt() }.thenBy { it.box.x })
+                .mapIndexed { i, f -> f.copy(id = "f%03d".format(i + 1)) }
+
+            val sizes = geoms.map { PageSize(it.displayW, it.displayH) }
+            val noText = (0 until pageCount).filter { (byPage[it]?.size ?: 0) < 5 }
+            return Analysis(
+                schema = FormSchema(
+                    pdfHash = hash,
+                    pageSizes = sizes,
+                    fields = ordered,
+                    isAcroForm = ordered.any { it.source == FieldSource.ACROFORM },
+                ),
+                spots = spots.mapIndexed { i, s -> s.copy(id = "s%02d".format(i + 1)) },
+                words = words,
+                pagesWithoutText = noText,
+                isXfa = isXfa,
+                encrypted = encrypted,
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Geometría y texto
+    // ------------------------------------------------------------------------------------
+
+    private fun geomOf(page: PDPage): PageGeom {
+        val cb = page.cropBox ?: page.mediaBox
+        return PageGeom(cb.lowerLeftX, cb.lowerLeftY, cb.width, cb.height, page.rotation)
+    }
+
+    private fun extractWords(doc: PDDocument): List<Word> {
+        val out = mutableListOf<Word>()
+        val stripper = object : PDFTextStripper() {
+            override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                val tps = textPositions ?: return
+                val page = currentPageNo - 1
+                var cur = mutableListOf<TextPosition>()
+                fun flush() {
+                    if (cur.isEmpty()) return
+                    val s = cur.joinToString("") { it.unicode ?: "" }
+                    if (s.isNotBlank()) {
+                        val x0 = cur.minOf { it.x }
+                        val x1 = cur.maxOf { it.x + it.widthDirAdj }
+                        val h = max(cur.maxOf { it.heightDir }, 4f)
+                        val base = cur.maxOf { it.y }
+                        out += Word(page, s, x0, base - h, x1 - x0, h + 1.5f)
+                    }
+                    cur = mutableListOf()
+                }
+                for ((i, tp) in tps.withIndex()) {
+                    val u = tp.unicode ?: ""
+                    if (u.isBlank()) { flush(); continue }
+                    if (cur.isNotEmpty()) {
+                        val prev = tps[i - 1]
+                        val gap = tp.x - (prev.x + prev.widthDirAdj)
+                        val prevUnder = (prev.unicode ?: "") in FILLER_CHARS
+                        val thisUnder = u in FILLER_CHARS
+                        // Se corta la palabra al cambiar de «texto» a «relleno» (Nombre:_____)
+                        if (gap > max(tp.widthDirAdj, 2f) * 0.8f || prevUnder != thisUnder) flush()
+                    }
+                    cur.add(tp)
+                }
+                flush()
+            }
+        }
+        stripper.setSortByPosition(true)
+        runCatching { stripper.getText(doc) }
+        return out
+    }
+
+    // ------------------------------------------------------------------------------------
+    // AcroForm
+    // ------------------------------------------------------------------------------------
+
+    private fun readAcroForm(
+        doc: PDDocument,
+        pages: List<PDPage>,
+        geoms: List<PageGeom>,
+        fields: MutableList<FormField>,
+        spots: MutableList<SignSpot>,
+    ) {
+        val form = doc.documentCatalog.acroForm ?: return
+        for (field in form.fieldTree) {
+            val name = field.fullyQualifiedName ?: continue
+            if (runCatching { field.isReadOnly }.getOrDefault(false)) continue
+            val tooltip = runCatching { field.alternateFieldName }.getOrNull().orEmpty()
+            for (widget in field.widgets) {
+                val pageIdx = pageOf(widget, pages) ?: continue
+                val r = widget.rectangle ?: continue
+                if (r.width < 2f || r.height < 2f) continue
+                val g = geoms[pageIdx]
+                val box = g.rectToBox(pageIdx, r.lowerLeftX, r.lowerLeftY, r.upperRightX, r.upperRightY)
+
+                if (field is PDSignatureField) {
+                    spots += SignSpot("", box, SpotKind.SIGNATURE, SpotSource.ACROFORM_SIG, tooltip.ifBlank { "Campo de firma" }, 0.95f)
+                    continue
+                }
+                val base = FormField(
+                    id = "", box = box, source = FieldSource.ACROFORM, acroName = name,
+                    nearbyText = if (tooltip.isNotBlank()) "Ayuda del PDF: $tooltip." else "",
+                )
+                val f: FormField? = when (field) {
+                    is PDCheckBox -> base.copy(type = FieldType.CHECKBOX, onState = onStateOf(widget))
+                    is PDButton -> when {
+                        runCatching { field.isPushButton }.getOrDefault(false) -> null
+                        runCatching { field.isRadioButton }.getOrDefault(false) ->
+                            base.copy(type = FieldType.RADIO, onState = onStateOf(widget), group = name)
+                        else -> base.copy(type = FieldType.CHECKBOX, onState = onStateOf(widget))
+                    }
+                    is PDChoice -> base.copy(
+                        type = FieldType.CHOICE,
+                        options = runCatching { field.optionsDisplayValues }.getOrNull().orEmpty(),
+                    )
+                    is PDTextField -> {
+                        val looksLikeSignature = SIG_NAME.containsMatchIn(Normalize.stripAccents(name.lowercase()))
+                        if (looksLikeSignature) {
+                            spots += SignSpot("", box, SpotKind.SIGNATURE, SpotSource.ACROFORM_SIG, "Campo «$name»", 0.8f)
+                            null
+                        } else base.copy(
+                            type = if (field.isMultiline) FieldType.MULTILINE else FieldType.TEXT,
+                            maxLen = runCatching { field.maxLen }.getOrDefault(-1).coerceAtLeast(0),
+                            comb = runCatching { field.isComb }.getOrDefault(false),
+                        )
+                    }
+                    else -> base
+                }
+                if (f != null) fields += f
+            }
+        }
+    }
+
+    private fun pageOf(widget: PDAnnotationWidget, pages: List<PDPage>): Int? {
+        widget.page?.let { p -> pages.indexOfFirst { it.cosObject == p.cosObject }.takeIf { it >= 0 }?.let { return it } }
+        // Hay PDFs que no declaran /P en el widget: se busca en las anotaciones de cada página.
+        for ((i, p) in pages.withIndex()) {
+            val found = runCatching { p.annotations.any { it.cosObject == widget.cosObject } }.getOrDefault(false)
+            if (found) return i
+        }
+        return null
+    }
+
+    /** Estado «marcado» real de este widget (clave de /AP /N distinta de Off). */
+    private fun onStateOf(widget: PDAnnotationWidget): String? = runCatching {
+        widget.appearance?.normalAppearance?.takeIf { it.isSubDictionary }?.subDictionary?.keys
+            ?.map { it.name }?.firstOrNull { it != COSName.Off.name }
+    }.getOrNull()
+
+    // ------------------------------------------------------------------------------------
+    // PDF plano
+    // ------------------------------------------------------------------------------------
+
+    /** Rayas y cajas dibujadas en la página (sin texto). */
+    private class VectorScan(page: PDPage, val g: PageGeom, val pageIdx: Int) : PDFGraphicsStreamEngine(page) {
+        val lines = mutableListOf<Box>()   // rayas horizontales
+        val rects = mutableListOf<Box>()   // rectángulos
+        private val path = mutableListOf<PointF>()
+        private var start: PointF? = null
+        private var current = PointF(0f, 0f)
+        private val pending = mutableListOf<Pair<PointF, PointF>>()
+        private val pendingRects = mutableListOf<List<PointF>>()
+
+        override fun appendRectangle(p0: PointF, p1: PointF, p2: PointF, p3: PointF) {
+            pendingRects += listOf(p0, p1, p2, p3)
+            current = p0
+        }
+        override fun drawImage(pdImage: PDImage) {}
+        override fun clip(windingRule: Path.FillType) {}
+        override fun moveTo(x: Float, y: Float) { current = PointF(x, y); start = current }
+        override fun lineTo(x: Float, y: Float) { val p = PointF(x, y); pending += current to p; current = p }
+        override fun curveTo(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) { current = PointF(x3, y3) }
+        override fun getCurrentPoint(): PointF = current
+        override fun closePath() { start?.let { pending += current to it; current = it } }
+        override fun endPath() { pending.clear(); pendingRects.clear() }
+        override fun strokePath() = commit()
+        override fun fillPath(windingRule: Path.FillType) = commit()
+        override fun fillAndStrokePath(windingRule: Path.FillType) = commit()
+        override fun shadingFill(shadingName: COSName) {}
+
+        private fun commit() {
+            for ((a, b) in pending) {
+                val box = g.rectToBox(pageIdx, a.x, a.y, b.x, b.y)
+                if (box.h <= 1.5f && box.w >= 30f) lines += box.copy(h = 1f)
+            }
+            for (r in pendingRects) {
+                val xs = r.map { it.x }; val ys = r.map { it.y }
+                val box = g.rectToBox(pageIdx, xs.min(), ys.min(), xs.max(), ys.max())
+                when {
+                    box.h <= 2f && box.w >= 30f -> lines += box.copy(h = 1f)
+                    box.w >= 4f && box.h >= 4f -> rects += box
+                }
+            }
+            pending.clear(); pendingRects.clear(); path.clear()
+        }
+    }
+
+    private fun detectFlat(page: Int, words: List<Word>, vec: VectorScan?, g: PageGeom, pageSpots: List<SignSpot>): List<FormField> {
+        val out = mutableListOf<FormField>()
+        val pageW = g.displayW
+        fun inSpot(b: Box) = pageSpots.any { overlaps(it.box, b, 0.2f) || (abs(it.box.bottom - b.y) < 8f && b.x < it.box.right && b.right > it.box.x) }
+        fun free(b: Box) = out.none { overlaps(it.box, b, 0.3f) } && !inSpot(b)
+        fun emptyInside(b: Box) = words.none { w -> w.cy in b.y..b.bottom && w.x < b.right - 2f && w.right > b.x + 2f && w.text.none { it in FILLER_CHARS } }
+        fun textJustAbove(line: Box) = words.any { w -> w.bottom in (line.y - 14f)..(line.y + 2f) && w.x < line.right && w.right > line.x && w.text.none { it in FILLER_CHARS } }
+
+        // a) Cajas dibujadas vacías: casillas y recuadros de texto
+        for (r in vec?.rects.orEmpty()) {
+            val square = abs(r.w - r.h) < 2.5f && r.w in 5f..16f
+            val textBox = r.w >= 40f && r.h in 11f..40f && r.w < pageW * 0.9f
+            if (!(square || textBox) || !emptyInside(r) || !free(r)) continue
+            out += FormField("", r, if (square) FieldType.CHECKBOX else FieldType.TEXT, source = FieldSource.DETECTED, confidence = if (square) 0.7f else 0.6f)
+        }
+        // b) Glifos de casilla (☐ □ ❏)
+        for (w in words) if (w.text.trim().length == 1 && w.text.trim()[0] in BOX_CHARS) {
+            val b = Box(page, w.x, w.y, max(w.w, 8f), max(w.h, 8f))
+            if (free(b)) out += FormField("", b, FieldType.CHECKBOX, source = FieldSource.DETECTED, confidence = 0.75f)
+        }
+        // c) Rayas «____» y puntos «.....» en el texto
+        for (w in words) {
+            val t = w.text
+            val fillerRun = t.count { it in FILLER_CHARS }
+            if (fillerRun >= 3 && fillerRun >= t.length * 0.8f) {
+                val b = Box(page, w.x, w.bottom - 15f, w.w, 15f)
+                if (b.w >= 18f && free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.8f)
+            }
+        }
+        // d) Rayas dibujadas sin texto encima
+        for (l in vec?.lines.orEmpty()) {
+            if (l.w > pageW * 0.85f) continue // bordes de tabla / separadores de página
+            if (textJustAbove(l)) continue
+            val b = Box(page, l.x, l.y - 15f, l.w, 15f)
+            val labelNear = words.any { w -> abs(w.bottom - l.y) < 14f && w.right <= l.x + 4f && l.x - w.right < 160f }
+            if (labelNear && free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.6f)
+        }
+        // e) «Etiqueta:» seguida de un hueco grande en la misma línea
+        val rows = words.groupBy { (it.cy / 6f).toInt() }
+        for (w in words) {
+            if (!w.text.trimEnd().endsWith(":")) continue
+            if (w.text.length < 3) continue
+            val sameRow = (rows[(w.cy / 6f).toInt()].orEmpty() + rows[(w.cy / 6f).toInt() + 1].orEmpty())
+                .filter { abs(it.cy - w.cy) < 5f && it.x > w.right + 1f }
+            val next = sameRow.minByOrNull { it.x }
+            val end = next?.x?.minus(6f) ?: (pageW - 30f)
+            val gap = end - (w.right + 4f)
+            if (gap < 60f) continue
+            if (next != null && next.text.any { it in FILLER_CHARS }) continue // ya cubierto por c)
+            val b = Box(page, w.right + 4f, w.y - 2f, min(gap, 320f), w.h + 4f)
+            if (free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.5f)
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Huecos de firma por texto
+    // ------------------------------------------------------------------------------------
+
+    private fun signatureCues(page: Int, words: List<Word>, lines: List<Box>, g: PageGeom): List<SignSpot> {
+        val out = mutableListOf<SignSpot>()
+        for ((i, w) in words.withIndex()) {
+            val t = Normalize.stripAccents(w.text.lowercase()).trim(' ', ':', '.', ',', '(', ')')
+            val next = words.getOrNull(i + 1)?.let { Normalize.stripAccents(it.text.lowercase()) }.orEmpty()
+            val isCue = t in SIG_WORDS || (t == "firma" ) || (t == "firmado" && next.startsWith("por").not())
+            if (!isCue) continue
+            // ¿Hay una raya cerca (a la derecha en la misma línea o justo debajo)?
+            val line = lines.filter { l ->
+                (abs(l.y - w.bottom) < 14f && l.x >= w.x - 10f && l.x - w.right < 120f) ||
+                    (l.y > w.bottom && l.y - w.bottom < 70f && l.x < w.right + 60f && l.right > w.x - 60f)
+            }.minByOrNull { abs(it.y - w.bottom) + abs(it.x - w.x) / 3f }
+            val box = if (line != null) {
+                val wdt = min(line.w, 220f).coerceAtLeast(120f)
+                Box(page, line.x, line.y - 46f, wdt, 46f)
+            } else {
+                Box(page, (w.x - 10f).coerceAtLeast(10f), w.bottom + 4f, 180f, 52f)
+            }
+            val clamped = box.copy(
+                x = box.x.coerceIn(0f, max(0f, g.displayW - box.w)),
+                y = box.y.coerceIn(0f, max(0f, g.displayH - box.h)),
+            )
+            val label = listOfNotNull(w.text, words.getOrNull(i + 1)?.text, words.getOrNull(i + 2)?.text)
+                .joinToString(" ").take(40)
+            if (out.none { overlaps(it.box, clamped, 0.2f) }) {
+                out += SignSpot("", clamped, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, label, if (line != null) 0.75f else 0.55f)
+            }
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Utilidades
+    // ------------------------------------------------------------------------------------
+
+    private fun nearbyText(b: Box, words: List<Word>): String {
+        val left = words.filter { w -> abs(w.cy - b.cy) < max(6f, b.h / 2f) && w.right <= b.x + 3f && b.x - w.right < 220f && w.text.none { it in FILLER_CHARS } }
+            .sortedBy { it.x }.takeLast(7).joinToString(" ") { it.text }
+        val above = words.filter { w -> w.bottom in (b.y - 26f)..(b.y + 2f) && w.x < b.right && w.right > b.x - 10f && w.text.none { it in FILLER_CHARS } }
+            .sortedBy { it.x }.take(8).joinToString(" ") { it.text }
+        val right = words.filter { w -> abs(w.cy - b.cy) < 5f && w.x >= b.right - 1f && w.x - b.right < 80f }
+            .sortedBy { it.x }.take(4).joinToString(" ") { it.text }
+        return buildList {
+            if (left.isNotBlank()) add("izquierda: «$left»")
+            if (above.isNotBlank()) add("encima: «$above»")
+            if (right.isNotBlank()) add("derecha: «$right»")
+        }.joinToString("; ")
+    }
+
+    private fun provisionalLabel(near: String): String {
+        val m = Regex("izquierda: «([^»]*)»").find(near)?.groupValues?.get(1)
+            ?: Regex("encima: «([^»]*)»").find(near)?.groupValues?.get(1)
+            ?: return ""
+        return m.trim().trimEnd(':', '.', ' ').take(40)
+    }
+
+    private fun sha256(f: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) { val n = input.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        const val FILLER_CHARS = "_…"
+        const val BOX_CHARS = "☐□❏❑▢◻"
+        private val SIG_WORDS = setOf("firma", "firmas", "fdo", "fdo.", "firmado", "signature", "signed", "firma:", "rubrica")
+        private val SIG_NAME = Regex("firma|signat|\\bfdo\\b|rubrica")
+
+        fun overlaps(a: Box, b: Box, minIou: Float): Boolean {
+            if (a.page != b.page) return false
+            val ix = max(0f, min(a.right, b.right) - max(a.x, b.x))
+            val iy = max(0f, min(a.bottom, b.bottom) - max(a.y, b.y))
+            val inter = ix * iy
+            if (inter <= 0f) return false
+            val smaller = min(a.w * a.h, b.w * b.h).coerceAtLeast(1f)
+            return inter / smaller >= minIou
+        }
+    }
+}

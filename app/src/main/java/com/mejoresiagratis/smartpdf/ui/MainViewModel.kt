@@ -1,0 +1,438 @@
+package com.mejoresiagratis.smartpdf.ui
+
+import android.app.Application
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mejoresiagratis.smartpdf.SmartPdfApp
+import com.mejoresiagratis.smartpdf.ai.FieldLabeler
+import com.mejoresiagratis.smartpdf.core.Box
+import com.mejoresiagratis.smartpdf.core.Candidate
+import com.mejoresiagratis.smartpdf.core.DocStatus
+import com.mejoresiagratis.smartpdf.core.FieldSource
+import com.mejoresiagratis.smartpdf.core.FieldType
+import com.mejoresiagratis.smartpdf.core.FieldValue
+import com.mejoresiagratis.smartpdf.core.FormField
+import com.mejoresiagratis.smartpdf.core.FormSchema
+import com.mejoresiagratis.smartpdf.core.Match
+import com.mejoresiagratis.smartpdf.core.Merger
+import com.mejoresiagratis.smartpdf.core.Placement
+import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.SourceDoc
+import com.mejoresiagratis.smartpdf.core.SpotKind
+import com.mejoresiagratis.smartpdf.core.ValueStatus
+import com.mejoresiagratis.smartpdf.sign.SignatureData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+enum class Screen { HOME, CANVAS, SIGN, DONE }
+
+data class UiState(
+    val screen: Screen = Screen.HOME,
+    val sessions: List<Session> = emptyList(),
+    val session: Session? = null,
+    /** Texto de progreso mientras se analiza o etiqueta el PDF. */
+    val busy: String? = null,
+    val message: String? = null,
+    val signature: SignatureData? = null,
+    val initials: SignatureData? = null,
+    val output: File? = null,
+    val outputNote: String? = null,
+)
+
+/**
+ * Un único ViewModel para toda la app: el estado de un trámite es uno solo y se guarda en disco
+ * tras cada cambio, así que da igual en qué pantalla se esté.
+ */
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val c = (app as SmartPdfApp).container
+    val settings get() = c.settings
+
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    /** Serializa las escrituras del trámite (varios documentos terminan a la vez). */
+    private val lock = Mutex()
+
+    init {
+        refreshSessions()
+        loadSignatures()
+    }
+
+    fun refreshSessions() {
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) { c.storage.list() }
+            _state.update { it.copy(sessions = list) }
+        }
+    }
+
+    fun dismissMessage() = _state.update { it.copy(message = null) }
+    private fun say(msg: String) = _state.update { it.copy(message = msg) }
+
+    fun go(screen: Screen) {
+        _state.update { it.copy(screen = screen) }
+        if (screen == Screen.HOME) refreshSessions()
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Abrir un formulario
+    // ------------------------------------------------------------------------------------
+
+    fun openPdf(uri: Uri) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Leyendo el PDF…") }
+            try {
+                val id = UUID.randomUUID().toString().take(8)
+                val (file, name) = withContext(Dispatchers.IO) {
+                    val dir = c.storage.sessionDir(id)
+                    val (tmp, n) = c.storage.copyIn(uri, dir, "formulario.pdf")
+                    val target = File(dir, "form.pdf")
+                    tmp.renameTo(target)
+                    target to n
+                }
+                val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
+                var schema = analysis.schema
+                val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(schema.pdfHash) }
+                if (cached != null && cached.labeled) {
+                    schema = cached
+                } else if (schema.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty()) {
+                    val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
+                    _state.update { it.copy(busy = "Claude está leyendo los campos…") }
+                    schema = runCatching {
+                        c.labeler.label(file, schema, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
+                            _state.update { s -> s.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
+                        }
+                    }.getOrElse { e ->
+                        say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
+                        schema
+                    }
+                    if (schema.labeled) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
+                }
+                val session = Session(
+                    id = id,
+                    pdfName = name,
+                    pdfPath = file.absolutePath,
+                    schema = schema,
+                    spots = analysis.spots,
+                    createdAt = System.currentTimeMillis(),
+                )
+                persist(session)
+                _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null) }
+                when {
+                    analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
+                    schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
+                }
+            } catch (e: Exception) {
+                say("No se pudo abrir el PDF: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                _state.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    fun openSession(id: String) {
+        viewModelScope.launch {
+            val s = withContext(Dispatchers.IO) { c.storage.load(id) } ?: return@launch say("No se encontró el trámite")
+            _state.update { it.copy(session = s, screen = Screen.CANVAS, output = null) }
+        }
+    }
+
+    fun deleteSession(id: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { c.storage.delete(id) }
+            if (_state.value.session?.id == id) _state.update { it.copy(session = null) }
+            refreshSessions()
+        }
+    }
+
+    /** Vuelve a pedir a Claude el significado de los campos (p. ej. tras configurar el proxy). */
+    fun relabel() {
+        val s = _state.value.session ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Claude está leyendo los campos…") }
+            try {
+                val file = File(s.pdfPath)
+                val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
+                val keepUser = s.schema.fields.filter { it.source == FieldSource.USER }
+                val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
+                val labeled = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
+                    _state.update { st -> st.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
+                }
+                val schema = labeled.copy(fields = labeled.fields + keepUser)
+                withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
+                mutate { it.copy(schema = schema, values = Merger.merge(schema.visible, matchesOf(it), it.values)) }
+            } catch (e: Exception) {
+                say("No se pudo etiquetar: ${e.message}")
+            } finally {
+                _state.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Campos
+    // ------------------------------------------------------------------------------------
+
+    fun updateField(f: FormField) {
+        mutate { s ->
+            val fields = s.schema.fields.map { if (it.id == f.id) f else it }
+            s.copy(schema = s.schema.copy(fields = fields))
+        }
+        rememberSchema()
+    }
+
+    fun removeField(f: FormField) {
+        mutate { s ->
+            val fields = if (f.source == FieldSource.USER) s.schema.fields.filter { it.id != f.id }
+            else s.schema.fields.map { if (it.id == f.id) it.copy(hidden = true) else it }
+            s.copy(schema = s.schema.copy(fields = fields), values = s.values - f.id)
+        }
+        rememberSchema()
+    }
+
+    fun restoreField(f: FormField) = updateField(f.copy(hidden = false))
+
+    /** Hueco nuevo dibujado por la persona. Devuelve el campo para abrir su ficha. */
+    fun addField(box: Box): FormField {
+        val f = FormField(
+            id = "u" + System.currentTimeMillis().toString().takeLast(7),
+            box = box,
+            type = if (box.w < 22f && box.h < 22f) FieldType.CHECKBOX else FieldType.TEXT,
+            label = "Campo nuevo",
+            source = FieldSource.USER,
+        )
+        mutate { s -> s.copy(schema = s.schema.copy(fields = s.schema.fields + f)) }
+        rememberSchema()
+        return f
+    }
+
+    private fun rememberSchema() {
+        val schema = _state.value.session?.schema ?: return
+        viewModelScope.launch(Dispatchers.IO) { runCatching { c.storage.saveSchema(schema.copy(labeled = true)) } }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Valores
+    // ------------------------------------------------------------------------------------
+
+    fun setValue(f: FormField, value: String) {
+        mutate { s ->
+            val values = s.values.toMutableMap()
+            values[f.id] = Merger.manual(f, value, values[f.id])
+            if (f.type == FieldType.RADIO && Merger.truthy(value) && f.group.isNotBlank()) {
+                s.schema.fields.filter { it.type == FieldType.RADIO && it.group == f.group && it.id != f.id }
+                    .forEach { other -> values[other.id] = Merger.manual(other, "", values[other.id]) }
+            }
+            s.copy(values = values)
+        }
+    }
+
+    fun pickCandidate(f: FormField, cand: Candidate) = setValue(f, cand.value)
+
+    // ------------------------------------------------------------------------------------
+    // Documentos aportados
+    // ------------------------------------------------------------------------------------
+
+    fun addDocs(uris: List<Uri>) {
+        val s = _state.value.session ?: return
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val added = withContext(Dispatchers.IO) {
+                uris.mapNotNull { uri ->
+                    runCatching {
+                        val (file, name) = c.storage.copyIn(uri, File(c.storage.sessionDir(s.id), "docs"), "documento")
+                        SourceDoc(
+                            id = "d" + UUID.randomUUID().toString().take(6),
+                            name = name,
+                            path = file.absolutePath,
+                            mime = c.storage.mimeOf(uri, name),
+                        )
+                    }.getOrNull()
+                }
+            }
+            if (added.size < uris.size) say("Algún fichero no se pudo copiar")
+            mutate { it.copy(docs = it.docs + added) }
+            val sem = Semaphore(3)
+            added.forEach { d -> launch { sem.withPermit { extract(d.id) } } }
+        }
+    }
+
+    fun retryDoc(id: String) {
+        viewModelScope.launch { extract(id) }
+    }
+
+    fun removeDoc(id: String) {
+        mutate { s ->
+            val docs = s.docs.filter { it.id != id }
+            val matches = matchesOf(s).filter { it.docId != id }
+            s.copy(docs = docs, values = Merger.merge(s.schema.visible, matches, s.values.filterValues { it.status == ValueStatus.MANUAL }))
+        }
+        _state.value.session?.docs?.firstOrNull { it.id == id }?.let { runCatching { File(it.path).delete() } }
+    }
+
+    private suspend fun extract(docId: String) {
+        val doc = _state.value.session?.docs?.firstOrNull { it.id == docId } ?: return
+        val fields = _state.value.session?.schema?.visible.orEmpty()
+        mutateNow { s -> s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.READING, error = null) else it }) }
+        try {
+            val r = c.extractor.extract(doc, fields)
+            mutateNow { s ->
+                val others = matchesOf(s).filter { it.docId != docId }
+                val all = others + r.matches
+                s.copy(
+                    docs = s.docs.map {
+                        if (it.id == docId) it.copy(status = DocStatus.DONE, docType = r.docType, found = r.matches.map { m -> m.fieldId }.distinct().size) else it
+                    },
+                    values = Merger.merge(s.schema.visible, all, s.values),
+                )
+            }
+        } catch (e: Exception) {
+            mutateNow { s ->
+                s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.ERROR, error = e.message ?: "Error") else it })
+            }
+        }
+    }
+
+    /** Las coincidencias ya conocidas se reconstruyen de las evidencias guardadas en cada valor. */
+    private fun matchesOf(s: Session): List<Match> = s.values.values.flatMap { v ->
+        v.candidates.flatMap { cand ->
+            cand.evidences.map { e -> Match(v.fieldId, e.raw, e.docId, e.docName, e.page, e.quote, e.confidence) }
+        }
+    }.distinct()
+
+    // ------------------------------------------------------------------------------------
+    // Firma
+    // ------------------------------------------------------------------------------------
+
+    private fun loadSignatures() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sig = readSig(c.storage.signatureFile)
+            val ini = readSig(c.storage.initialsFile)
+            _state.update { it.copy(signature = sig, initials = ini) }
+        }
+    }
+
+    private fun readSig(f: File): SignatureData? {
+        if (!f.exists()) return null
+        val bytes = f.readBytes()
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        val ar = if (o.outWidth > 0) o.outHeight.toFloat() / o.outWidth else 0.4f
+        return SignatureData(bytes, ar)
+    }
+
+    fun saveSignature(data: SignatureData, initials: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            (if (initials) c.storage.initialsFile else c.storage.signatureFile).writeBytes(data.pngBytes)
+            _state.update { if (initials) it.copy(initials = data) else it.copy(signature = data) }
+        }
+    }
+
+    fun addPlacement(box: Box, kind: SpotKind) {
+        val text = if (kind == SpotKind.DATE) SimpleDateFormat("dd/MM/yyyy", Locale("es", "ES")).format(Date()) else ""
+        mutate { s -> s.copy(placements = s.placements + Placement("p" + UUID.randomUUID().toString().take(6), box, kind, text)) }
+    }
+
+    /** «Firmar en todos»: una firma en cada hueco sugerido que no tenga ya una. */
+    fun signAllSpots() {
+        mutate { s ->
+            val add = s.spots.filter { sp -> s.placements.none { PdfOverlap.near(it.box, sp.box) } }.map { sp ->
+                val text = if (sp.kind == SpotKind.DATE) SimpleDateFormat("dd/MM/yyyy", Locale("es", "ES")).format(Date()) else ""
+                Placement("p" + UUID.randomUUID().toString().take(6), sp.box, sp.kind, text)
+            }
+            s.copy(placements = s.placements + add)
+        }
+    }
+
+    fun movePlacement(id: String, box: Box) = mutate { s -> s.copy(placements = s.placements.map { if (it.id == id) it.copy(box = box) else it }) }
+    fun removePlacement(id: String) = mutate { s -> s.copy(placements = s.placements.filter { it.id != id }) }
+
+    fun generate() {
+        val s = _state.value.session ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Generando el PDF final…") }
+            try {
+                val st = _state.value
+                val out = File(c.storage.outputDir, s.pdfName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").take(60) + "_firmado.pdf")
+                val r = withContext(Dispatchers.IO) {
+                    c.filler.generate(
+                        source = File(s.pdfPath),
+                        schema = s.schema,
+                        values = s.values,
+                        signaturePng = st.signature?.pngBytes,
+                        initialsPng = st.initials?.pngBytes,
+                        placements = s.placements,
+                        output = out,
+                        flatten = true,
+                        auditPage = c.settings.auditPage,
+                    )
+                }
+                val note = buildString {
+                    append("${r.filled} campos rellenados")
+                    if (r.failed.isNotEmpty()) append(". No se pudo escribir: ${r.failed.joinToString(", ")}")
+                }
+                _state.update { it.copy(output = out, outputNote = note, screen = Screen.DONE) }
+            } catch (e: Exception) {
+                say("No se pudo generar el PDF: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                _state.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+
+    private fun mutate(f: (Session) -> Session) {
+        viewModelScope.launch { mutateNow(f) }
+    }
+
+    private suspend fun mutateNow(f: (Session) -> Session) {
+        lock.withLock {
+            val cur = _state.value.session ?: return
+            val next = f(cur)
+            _state.update { it.copy(session = next) }
+            persist(next)
+        }
+    }
+
+    private suspend fun persist(s: Session) = withContext(Dispatchers.IO) {
+        runCatching { c.storage.save(s) }
+    }
+
+    fun ping(onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            onResult(runCatching { c.proxy.ping() }.getOrElse { "Error: ${it.message}" })
+        }
+    }
+
+    companion object {
+        fun schemaOf(s: Session?): FormSchema? = s?.schema
+        fun valueOf(s: Session, id: String): FieldValue = s.values[id] ?: FieldValue(id)
+    }
+}
+
+/** Utilidad pequeña para comparar cajas sin depender de la capa PDF. */
+object PdfOverlap {
+    fun near(a: Box, b: Box): Boolean {
+        if (a.page != b.page) return false
+        val ix = maxOf(0f, minOf(a.right, b.right) - maxOf(a.x, b.x))
+        val iy = maxOf(0f, minOf(a.bottom, b.bottom) - maxOf(a.y, b.y))
+        return ix * iy > 0.2f * minOf(a.w * a.h, b.w * b.h)
+    }
+}

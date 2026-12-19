@@ -49,7 +49,7 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           cmdline-tools-version: '20.0'
-          # El paquete antiguo `tools` ya no existe en el repositorio de Google: solo platform-tools.
+          # El paquete «tools» ya no existe con cmdline-tools 20: pedirlo hace fallar el paso.
           packages: 'platform-tools'
 
       - name: Setup Gradle
