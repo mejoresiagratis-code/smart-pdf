@@ -10,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -301,7 +303,9 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                 SettingsSection("Conexión con Claude", "Con tu clave, la app llama a Claude directamente. La clave se guarda cifrada en este móvil.") {
                     OutlinedTextField(
                         key, { key = it },
-                        label = { Text(if (hasKey) "Clave guardada (pega otra para cambiarla)" else "Clave de la API (sk-ant-…)") },
+                        label = { Text("Clave de la API") },
+                        placeholder = { Text("sk-ant-…") },
+                        supportingText = { if (hasKey) Text("Ya hay una guardada. Pega otra para cambiarla.") },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         shape = MaterialTheme.shapes.medium,
@@ -329,6 +333,7 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                     vm.ping { ping = it }
                 }, modifier = Modifier.fillMaxWidth())
                 ping?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Spacer(Modifier.navigationBarsPadding().imePadding().height(24.dp))
             }
         }
     }
