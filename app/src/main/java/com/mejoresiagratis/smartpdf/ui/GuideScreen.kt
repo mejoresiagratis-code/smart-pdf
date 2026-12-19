@@ -51,12 +51,12 @@ private val STEPS = listOf(
     GuideStep(
         R.drawable.ilus_empty_pdf,
         "Abre cualquier PDF",
-        "Un formulario oficial, un contrato o un PDF escaneado. Claude mira cada página y te marca los huecos que hay que rellenar.",
+        "Un formulario oficial, un contrato o un PDF escaneado. La IA mira cada página y te marca los huecos que hay que rellenar.",
     ),
     GuideStep(
         R.drawable.ilus_add_documents,
         "Añade tus documentos",
-        "DNI, recibos, escrituras… Claude busca en ellos los datos y los propone en cada hueco. Si dos documentos no coinciden, te avisa.",
+        "DNI, recibos, escrituras… La IA busca en ellos los datos y los propone en cada hueco. Si dos documentos no coinciden, te avisa.",
     ),
     GuideStep(
         R.drawable.ilus_no_fields,
@@ -76,11 +76,11 @@ private val STEPS = listOf(
 )
 
 private val TIPS = listOf(
-    "Clave de la API" to "En Ajustes (rueda de arriba) pega tu clave de Anthropic. Se guarda cifrada en el móvil y la app habla directamente con Claude.",
+    "Clave de la API" to "En Ajustes (rueda de arriba) eliges la IA (Claude, ChatGPT o Grok) y pegas su clave. Se guarda cifrada en el móvil y la app habla directamente con ella.",
     "Datos en ámbar" to "Son propuestas de la IA o datos que no cuadran entre documentos. Revísalos antes de firmar.",
     "Faltan huecos" to "Usa «Volver a leer los campos con IA» en el menú ⋮ del PDF, o mantén pulsado sobre la página para añadir uno a mano.",
     "Firma sin hueco" to "No hace falta que el PDF tenga sitio para la firma: mantén pulsado donde quieras ponerla.",
-    "Privacidad" to "Las páginas y documentos se envían a Claude solo para leerlos; Anthropic no los usa para entrenar. Al borrar un trámite se borra todo del móvil.",
+    "Privacidad" to "Las páginas y documentos se envían a la IA que elijas solo para leerlos. Al cambiar de IA, la app te vuelve a avisar. Al borrar un trámite se borra todo del móvil.",
 )
 
 /** Guía de bienvenida (primer arranque, paso a paso) o ficha de ayuda (todo en una página). */

@@ -1,5 +1,6 @@
 package com.mejoresiagratis.smartpdf.ai
 
+import com.mejoresiagratis.smartpdf.data.AiProvider
 import com.mejoresiagratis.smartpdf.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -58,8 +59,23 @@ class ClaudeProxy(private val settings: Settings) {
         return if (base.endsWith(".php")) base else base.trimEnd('/') + "/claude.php"
     }
 
-    suspend fun call(task: String, system: String, content: List<Block>, schema: JsonObject): JsonObject =
-        if (settings.direct) callDirect(task, system, content, schema) else callProxy(task, system, content, schema)
+    private val responses by lazy { ResponsesClient(http) }
+
+    /** El proveedor elegido acepta PDF tal cual (si no, quien llama manda páginas como imágenes). */
+    val acceptsPdf: Boolean get() = settings.provider.acceptsPdf
+
+    /** Nombre del proveedor para los textos de la app («Claude», «ChatGPT», «Grok»). */
+    val providerName: String get() = settings.provider.label
+
+    suspend fun call(task: String, system: String, content: List<Block>, schema: JsonObject): JsonObject {
+        val prov = settings.provider
+        return when {
+            prov != AiProvider.CLAUDE ->
+                responses.call(prov, settings.keyFor(prov), settings.modelFor(prov), task, system, content, schema)
+            settings.direct -> callDirect(task, system, content, schema)
+            else -> callProxy(task, system, content, schema)
+        }
+    }
 
     /**
      * Modo directo: la misma petición que arma `claude.php`, pero desde el móvil con la clave que
@@ -169,7 +185,7 @@ class ClaudeProxy(private val settings: Settings) {
         }
 
     /** Comprobación desde Ajustes. */
-    suspend fun ping(): String = if (settings.direct) pingDirect() else withContext(Dispatchers.IO) {
+    suspend fun ping(): String = if (settings.direct || settings.provider != AiProvider.CLAUDE) pingDirect() else withContext(Dispatchers.IO) {
         val req = Request.Builder().url(endpoint()).get().build()
         try {
             http.newCall(req).execute().use { r ->
@@ -190,7 +206,7 @@ private suspend fun ClaudeProxy.pingDirect(): String = runCatching {
         content = listOf(Block.Text("Di ok")),
         schema = obj("ok" to bool()),
     )
-    if (out.b("ok")) "Conectado directamente con Claude" else "Claude respondió, pero no como se esperaba"
+    if (out.b("ok")) "Conectado directamente con $providerName" else "$providerName respondió, pero no como se esperaba"
 }.getOrElse { "Error: ${it.message}" }
 
 // ---- Ayudas para construir esquemas JSON (structured outputs exige additionalProperties:false) ----
