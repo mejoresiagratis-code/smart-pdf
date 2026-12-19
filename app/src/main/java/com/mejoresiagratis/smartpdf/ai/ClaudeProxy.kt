@@ -37,6 +37,12 @@ class ClaudeException(message: String) : Exception(message)
  */
 class ClaudeProxy(private val settings: Settings) {
 
+    companion object {
+        /** Modelo del modo directo. En modo proxy lo decide `claude.config.php`. */
+        const val MODEL = "claude-opus-5-5"
+        private val EFFORT = mapOf("label_page" to "low", "extract_doc" to "medium", "locate_fields" to "medium", "ping" to "low")
+    }
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val http = OkHttpClient.Builder()
@@ -53,6 +59,83 @@ class ClaudeProxy(private val settings: Settings) {
     }
 
     suspend fun call(task: String, system: String, content: List<Block>, schema: JsonObject): JsonObject =
+        if (settings.direct) callDirect(task, system, content, schema) else callProxy(task, system, content, schema)
+
+    /**
+     * Modo directo: la misma petición que arma `claude.php`, pero desde el móvil con la clave que
+     * la persona pegó en Ajustes.
+     */
+    private suspend fun callDirect(task: String, system: String, content: List<Block>, schema: JsonObject): JsonObject =
+        withContext(Dispatchers.IO) {
+            val key = settings.apiKey
+            if (key.isBlank()) throw ClaudeException("No se pudo leer la clave de la API guardada. Vuelve a pegarla en Ajustes.")
+            val body = buildJsonObject {
+                put("model", MODEL)
+                put("max_tokens", 16000)
+                put("system", buildJsonArray {
+                    add(buildJsonObject {
+                        put("type", "text"); put("text", system)
+                        put("cache_control", buildJsonObject { put("type", "ephemeral") })
+                    })
+                })
+                put("messages", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", buildJsonArray {
+                            for (b in content) add(when (b) {
+                                is Block.Text -> buildJsonObject { put("type", "text"); put("text", b.text) }
+                                is Block.Image -> buildJsonObject {
+                                    put("type", "image")
+                                    put("source", buildJsonObject { put("type", "base64"); put("media_type", b.mediaType); put("data", b.b64) })
+                                }
+                                is Block.Pdf -> buildJsonObject {
+                                    put("type", "document")
+                                    put("source", buildJsonObject { put("type", "base64"); put("media_type", "application/pdf"); put("data", b.b64) })
+                                }
+                            })
+                        })
+                    })
+                })
+                put("output_config", buildJsonObject {
+                    put("effort", EFFORT[task] ?: "medium")
+                    put("format", buildJsonObject { put("type", "json_schema"); put("schema", schema) })
+                })
+                // Si el modelo rechaza la petición (p. ej. un falso positivo con un DNI), la API
+                // la repite en otro modelo dentro de la misma llamada.
+                put("fallbacks", "default")
+            }
+            val req = Request.Builder()
+                .url("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", key)
+                .header("anthropic-version", "2026-10-21")
+                .header("anthropic-beta", "server-side-fallback-2026-07-01")
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            val (code, raw) = try {
+                http.newCall(req).execute().use { it.code to it.body?.string().orEmpty() }
+            } catch (e: Exception) {
+                throw ClaudeException("Sin conexión con Claude: ${e.message ?: e.javaClass.simpleName}")
+            }
+            val resp = runCatching { json.parseToJsonElement(raw).jsonObject }
+                .getOrElse { throw ClaudeException("Respuesta no válida de Claude ($code)") }
+            if (code != 200) {
+                val msg = (resp["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull ?: "Error desconocido"
+                throw ClaudeException(if (code == 401) "La clave de la API no es válida" else "Claude respondió $code: $msg")
+            }
+            when (resp["stop_reason"]?.jsonPrimitive?.contentOrNull) {
+                "refusal" -> throw ClaudeException("Claude no ha querido procesar este contenido")
+                "max_tokens" -> throw ClaudeException("La respuesta se cortó por longitud; prueba con menos páginas a la vez")
+            }
+            val text = (resp["content"] as? JsonArray).orEmpty()
+                .mapNotNull { it as? JsonObject }
+                .filter { it["type"]?.jsonPrimitive?.contentOrNull == "text" }
+                .joinToString("") { it["text"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+            if (text.isBlank()) throw ClaudeException("Claude devolvió una respuesta vacía")
+            runCatching { json.parseToJsonElement(text).jsonObject }
+                .getOrElse { throw ClaudeException("Claude devolvió un JSON no válido") }
+        }
+
+    private suspend fun callProxy(task: String, system: String, content: List<Block>, schema: JsonObject): JsonObject =
         withContext(Dispatchers.IO) {
             val body = buildJsonObject {
                 put("task", task)
@@ -86,7 +169,7 @@ class ClaudeProxy(private val settings: Settings) {
         }
 
     /** Comprobación desde Ajustes. */
-    suspend fun ping(): String = withContext(Dispatchers.IO) {
+    suspend fun ping(): String = if (settings.direct) pingDirect() else withContext(Dispatchers.IO) {
         val req = Request.Builder().url(endpoint()).get().build()
         try {
             http.newCall(req).execute().use { r ->
@@ -99,6 +182,16 @@ class ClaudeProxy(private val settings: Settings) {
         }
     }
 }
+
+private suspend fun ClaudeProxy.pingDirect(): String = runCatching {
+    val out = call(
+        task = "ping",
+        system = "Responde solo con el JSON pedido.",
+        content = listOf(Block.Text("Di ok")),
+        schema = obj("ok" to bool()),
+    )
+    if (out.b("ok")) "Conectado directamente con Claude" else "Claude respondió, pero no como se esperaba"
+}.getOrElse { "Error: ${it.message}" }
 
 // ---- Ayudas para construir esquemas JSON (structured outputs exige additionalProperties:false) ----
 

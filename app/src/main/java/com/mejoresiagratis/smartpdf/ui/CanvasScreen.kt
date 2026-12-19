@@ -266,8 +266,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
             title = { Text("Antes de enviar documentos") },
             text = {
                 Text(
-                    "Para encontrar los datos, los documentos que elijas se envían cifrados a la IA de Anthropic (Claude) " +
-                        "a través de tu servidor. No se usan para entrenar modelos. Las copias se guardan solo en este móvil " +
+                    "Para encontrar los datos, los documentos que elijas se envían cifrados a la IA de Anthropic (Claude). No se usan para entrenar modelos. Las copias se guardan solo en este móvil " +
                         "y puedes borrarlas al eliminar el trámite."
                 )
             },

@@ -35,9 +35,14 @@ app/src/main/java/com/mejoresiagratis/smartpdf/
 proxy/    proxy PHP para la API de Claude (la clave nunca va en la app)
 ```
 
-## Proxy de IA
+## Conexión con Claude
 
-La app no lleva ninguna clave. Habla con `proxy/claude.php`, que se sube al servidor junto a
+Dos modos, en Ajustes:
+
+- **Directo (recomendado para uso propio):** se pega la clave de la API de Anthropic; se guarda
+  cifrada con el Android Keystore y la app llama a `api.anthropic.com` sin servidor intermedio.
+  La clave nunca va dentro del APK.
+- **Servidor:** sin clave en el móvil, la app habla con `proxy/claude.php`, que se sube al servidor junto a
 `claude.config.php` (copiado de `claude.config.example.php`, **no se sube al repo**). Ver
 `proxy/README.md`. En la app: Ajustes → servidor y clave de la app → «Probar conexión».
 

@@ -26,6 +26,20 @@ class Settings(context: Context) {
         get() = p.getBoolean("consent", false)
         set(v) = p.edit().putBoolean("consent", v).apply()
 
+    /**
+     * Clave de la API de Anthropic para el modo directo (sin servidor). Se guarda cifrada con el
+     * Keystore. Vacía = se usa el proxy.
+     */
+    var apiKey: String
+        get() = p.getString("api_key_enc", null)?.let { KeyVault.decrypt(it) } ?: ""
+        set(v) {
+            val t = v.trim()
+            if (t.isEmpty()) p.edit().remove("api_key_enc").apply()
+            else p.edit().putString("api_key_enc", KeyVault.encrypt(t)).apply()
+        }
+
+    val direct: Boolean get() = p.contains("api_key_enc")
+
     var auditPage: Boolean
         get() = p.getBoolean("audit_page", false)
         set(v) = p.edit().putBoolean("audit_page", v).apply()

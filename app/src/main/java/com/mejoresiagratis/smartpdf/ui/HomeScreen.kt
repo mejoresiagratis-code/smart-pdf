@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -46,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.mejoresiagratis.smartpdf.R
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -135,7 +138,7 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
             text = {
                 Text(
                     "Para entender el formulario y buscar tus datos, las páginas del PDF y los documentos que añadas se envían " +
-                        "a Claude (Anthropic) a través de tu servidor. Anthropic no los usa para entrenar modelos. " +
+                        "a Claude (Anthropic). Anthropic no los usa para entrenar modelos. " +
                         "Las copias se guardan solo en este móvil y se borran al eliminar el trámite."
                 )
             },
@@ -150,6 +153,8 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
 @Composable
 private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
     val st = vm.settings
+    var key by remember { mutableStateOf("") }
+    val hasKey = remember { st.direct }
     var url by remember { mutableStateOf(st.proxyUrl) }
     var token by remember { mutableStateOf(st.appToken) }
     var audit by remember { mutableStateOf(st.auditPage) }
@@ -158,7 +163,16 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text("Ajustes") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Clave de la API de Anthropic", style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    key, { key = it },
+                    label = { Text(if (hasKey) "Guardada (pega otra para cambiarla)" else "sk-ant-…") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                if (hasKey) TextButton(onClick = { st.apiKey = ""; ping = "Clave borrada: se usará el servidor" }) { Text("Borrar clave") }
+                Text("Con clave, la app llama a Claude directamente. Sin clave, usa tu servidor:", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(url, { url = it }, label = { Text("Servidor (proxy)") }, placeholder = { Text(Settings.DEFAULT_PROXY) }, singleLine = true)
                 OutlinedTextField(token, { token = it }, label = { Text("Clave de la app") }, singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -167,6 +181,7 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                 }
                 OutlinedButton(onClick = {
                     st.proxyUrl = url; st.appToken = token
+                    if (key.isNotBlank()) st.apiKey = key
                     ping = "Probando…"
                     vm.ping { ping = it }
                 }) { Text("Probar conexión") }
@@ -174,7 +189,11 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            Button(onClick = { st.proxyUrl = url; st.appToken = token; st.auditPage = audit; onClose() }) { Text("Guardar") }
+            Button(onClick = {
+                st.proxyUrl = url; st.appToken = token; st.auditPage = audit
+                if (key.isNotBlank()) st.apiKey = key
+                onClose()
+            }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancelar") } },
     )
