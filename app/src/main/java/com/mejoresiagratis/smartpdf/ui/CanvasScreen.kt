@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.Image
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.res.painterResource
+import com.mejoresiagratis.smartpdf.R
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -230,6 +235,23 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     if (reading == 1) "Claude está leyendo 1 documento" else "Claude está leyendo $reading documentos",
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
+            }
+            if (fields.isEmpty() && state.busy == null) {
+                Card(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Image(painterResource(R.drawable.ilus_no_fields), null, Modifier.size(width = 88.dp, height = 66.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno, " +
+                                "o usa «Volver a leer los campos con IA» en el menú ⋮.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
             }
             PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom, listState = listState) { m ->
                 // Capa de toques: mantener pulsado añade un hueco donde no lo hay

@@ -25,6 +25,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mejoresiagratis.smartpdf.ui.CanvasScreen
 import com.mejoresiagratis.smartpdf.ui.DoneScreen
+import com.mejoresiagratis.smartpdf.ui.GuideScreen
 import com.mejoresiagratis.smartpdf.ui.HomeScreen
 import com.mejoresiagratis.smartpdf.ui.MainViewModel
 import com.mejoresiagratis.smartpdf.ui.Screen
@@ -63,6 +64,7 @@ class MainActivity : ComponentActivity() {
                         Screen.SIGN -> SignScreen(vm, state)
                         Screen.DONE -> DoneScreen(vm, state)
                     }
+                    state.guide?.let { GuideScreen(it, onClose = vm::closeGuide) }
                     SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
                 }
             }
