@@ -13,6 +13,9 @@ import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSchema
 import com.mejoresiagratis.smartpdf.core.Normalize
+import com.mejoresiagratis.smartpdf.core.SignSpot
+import com.mejoresiagratis.smartpdf.core.SpotKind
+import com.mejoresiagratis.smartpdf.core.SpotSource
 import com.mejoresiagratis.smartpdf.pdf.PdfAnalyzer
 import com.mejoresiagratis.smartpdf.pdf.PdfPageRenderer
 import kotlinx.coroutines.async
@@ -67,18 +70,24 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
         }
         val failedPages = results.filter { it.second == null }.map { it.first + 1 }
         var fields = schema.fields
+        val spots = mutableListOf<SignSpot>()
         for ((_, r) in results) {
             if (r == null) continue
             fields = fields.map { f -> r.updates[f.id]?.invoke(f) ?: f }
             fields = fields + r.added
+            spots += r.spots
         }
         if (failedPages.isNotEmpty() && failedPages.size == pages.size) {
             throw ClaudeException("No se pudo etiquetar ninguna página")
         }
-        return schema.copy(fields = fields, labeled = true)
+        return schema.copy(fields = fields, labeled = true, aiSpots = spots)
     }
 
-    private class PageResult(val updates: Map<String, (FormField) -> FormField>, val added: List<FormField>)
+    private class PageResult(
+        val updates: Map<String, (FormField) -> FormField>,
+        val added: List<FormField>,
+        val spots: List<SignSpot>,
+    )
 
     private suspend fun labelPage(
         renderer: PdfPageRenderer,
@@ -139,6 +148,9 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
                     confidence = confidence(r.s("confidence")),
                     type = if (cur.type == FieldType.TEXT && format == "date") FieldType.DATE else cur.type,
                     hidden = hide,
+                    linkKey = r.s("link_key"),
+                    today = todayOf(r.s("today")),
+                    dateFormat = r.s("date_format"),
                 )
             }
         }
@@ -159,9 +171,25 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
                 group = m.s("section"),
                 source = FieldSource.AI,
                 confidence = 0.5f,
+                linkKey = m.s("link_key"),
+                today = todayOf(m.s("today")),
+                dateFormat = m.s("date_format"),
             )
         }
-        return PageResult(updates, added)
+        val spots = mutableListOf<SignSpot>()
+        for ((k, g) in out.list("signatures").withIndex()) {
+            val b = Box(page, g.i("x") / scale, g.i("y") / scale, g.i("w") / scale, g.i("h") / scale)
+            if (b.w < 20f || b.h < 8f || b.right > size.w + 2f || b.bottom > size.h + 2f) continue
+            spots += SignSpot(
+                id = "ai%02d_%02d".format(page + 1, k + 1),
+                box = b,
+                kind = if (g.s("kind") == "initials") SpotKind.INITIALS else SpotKind.SIGNATURE,
+                source = SpotSource.AI,
+                label = g.s("label").ifBlank { "Firma" },
+                confidence = 0.6f,
+            )
+        }
+        return PageResult(updates, added, spots)
     }
 
     private fun drawMarks(img: Bitmap, fields: List<FormField>, scale: Float) {
@@ -190,6 +218,8 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
         FieldType.DATE -> "fecha"
         FieldType.TEXT -> "texto"
     }
+
+    private fun todayOf(s: String) = if (s in TODAY_PARTS) s else ""
 
     private fun confidence(s: String) = when (s) { "alta" -> 0.9f; "media" -> 0.7f; else -> 0.45f }
 
@@ -230,14 +260,37 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
             - false_positive: true si el recuadro no es un hueco para escribir (una tabla decorativa,
               un logotipo, texto ya impreso).
             - confidence: alta, media o baja.
+            - link_key: clave corta en snake_case que identifica EL DATO, igual en todas las páginas
+              («nif_titular», «nombre_titular», «fecha_firma», «localidad_firma», «iban»). Los huecos que
+              llevan exactamente el mismo dato (repetidos en varias páginas o copias del ejemplar) deben
+              tener la misma clave; datos distintos, claves distintas. Usa siempre «fecha_firma» para la
+              fecha de firma o de solicitud y «localidad_firma» para el lugar de firma.
+            - today: si el hueco es la fecha de hoy (fecha de firma, de solicitud, «en … a … de … de …»):
+              «full» si es la fecha entera; «day», «month», «month_name» o «year» si el formulario la parte
+              en huecos separados. Cadena vacía si no es la fecha de hoy (nacimiento, caducidad, inicio de
+              contrato… NO son fecha de hoy).
+            - date_format: si es una fecha, el formato que pide el hueco con dd, d, mm, mmmm, aa, aaaa
+              («dd/mm/aaaa», «ddmmaaaa» para casillas sin separador, «d de mmmm de aaaa»). Si no se ve,
+              «dd/mm/aaaa». Cadena vacía si no es fecha.
             Devuelve una entrada por cada número de la lista, en el mismo orden.
 
             En «missing» añade SOLO huecos claramente destinados a escribir que no tengan recuadro rojo
             (sobre todo en páginas escaneadas), con su caja en píxeles absolutos de la imagen
             (x, y de la esquina superior izquierda, w, h) cubriendo el espacio donde se escribe, no la
             etiqueta. kind es «text» o «checkbox». Si no falta ninguno, devuelve una lista vacía.
-            No incluyas huecos para firmar: la firma se coloca aparte.
+            No incluyas en «missing» huecos para firmar: van en «signatures».
+
+            En «signatures» marca los sitios donde hay que firmar o poner iniciales («Firma», «Fdo.»,
+            «El solicitante», «Firma del interesado», recuadro de firma…), con su caja en píxeles
+            absolutos cubriendo el espacio libre donde va la firma, no el texto. Suelen estar junto a la
+            fecha y el lugar de firma («En … a … de … de …»): mira ahí primero. kind es «signature» o
+            «initials». En contratos suelen ir bajo el nombre de cada parte, tras «en prueba de
+            conformidad, firman…». NO marques la palabra «firma» cuando va dentro de un párrafo («en la
+            fecha de su firma», «antes de la firma del contrato»): eso no es un sitio para firmar.
+            No marques firmas o sellos que ya están puestos. Si no hay ninguno, devuelve una lista vacía.
         """.trimIndent()
+
+        private val TODAY_PARTS = setOf("full", "day", "month", "month_name", "year")
 
         private val SCHEMA: JsonObject = obj(
             "fields" to arr(obj(
@@ -250,6 +303,9 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
                 "not_for_user" to bool(),
                 "false_positive" to bool(),
                 "confidence" to enumOf("alta", "media", "baja"),
+                "link_key" to str(),
+                "today" to enumOf("", "full", "day", "month", "month_name", "year"),
+                "date_format" to str(),
             )),
             "missing" to arr(obj(
                 "label" to str(),
@@ -258,6 +314,14 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
                 "owner" to str(),
                 "section" to str(),
                 "kind" to enumOf("text", "checkbox"),
+                "x" to int(), "y" to int(), "w" to int(), "h" to int(),
+                "link_key" to str(),
+                "today" to enumOf("", "full", "day", "month", "month_name", "year"),
+                "date_format" to str(),
+            )),
+            "signatures" to arr(obj(
+                "label" to str(),
+                "kind" to enumOf("signature", "initials"),
                 "x" to int(), "y" to int(), "w" to int(), "h" to int(),
             )),
         )

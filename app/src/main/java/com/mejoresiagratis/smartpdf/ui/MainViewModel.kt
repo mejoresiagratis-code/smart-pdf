@@ -15,6 +15,8 @@ import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FieldValue
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSchema
+import com.mejoresiagratis.smartpdf.core.FormSmarts
+import com.mejoresiagratis.smartpdf.core.SignSpot
 import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
@@ -24,6 +26,8 @@ import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.ValueStatus
 import com.mejoresiagratis.smartpdf.sign.SignatureData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -122,27 +126,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
                 var schema = analysis.schema
                 val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(schema.pdfHash) }
+                val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
                 if (cached != null && cached.labeled) {
                     schema = cached
-                } else if (schema.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty()) {
-                    val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
-                    _state.update { it.copy(busy = "Claude está leyendo los campos…") }
-                    schema = runCatching {
-                        c.labeler.label(file, schema, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
-                            _state.update { s -> s.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
-                        }
-                    }.getOrElse { e ->
-                        say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
-                        schema
+                    if (schema.profile == null) {
+                        _state.update { it.copy(busy = "Claude está viendo qué documento es…") }
+                        schema = schema.copy(profile = runCatching { c.profiler.profile(file, context) }.getOrNull())
+                        if (schema.profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                     }
-                    if (schema.labeled) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
+                } else {
+                    val needsLabels = schema.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty()
+                    _state.update { it.copy(busy = "Claude está leyendo el documento…") }
+                    // Qué documento es y qué hay que aportar, a la vez que se etiquetan los campos.
+                    val base = schema
+                    val (labeled, profile) = coroutineScope {
+                        val prof = async { runCatching { c.profiler.profile(file, context) }.getOrNull() }
+                        val lab = if (!needsLabels) base else runCatching {
+                            c.labeler.label(file, base, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
+                                _state.update { s -> s.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
+                            }
+                        }.getOrElse { e ->
+                            say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
+                            base
+                        }
+                        lab to prof.await()
+                    }
+                    schema = labeled.copy(profile = profile)
+                    if (schema.labeled || profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 }
                 val session = Session(
                     id = id,
                     pdfName = name,
                     pdfPath = file.absolutePath,
                     schema = schema,
-                    spots = analysis.spots,
+                    values = FormSmarts.applyToday(schema.visible, emptyMap(), today()),
+                    spots = signSpots(schema, analysis.spots),
                     createdAt = System.currentTimeMillis(),
                 )
                 persist(session)
@@ -189,15 +207,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val labeled = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
                     _state.update { st -> st.copy(busy = "Claude está leyendo los campos… página ${p.done} de ${p.total}") }
                 }
-                val schema = labeled.copy(fields = labeled.fields + keepUser)
+                val profile = s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull()
+                val schema = labeled.copy(fields = labeled.fields + keepUser, profile = profile)
                 withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
-                mutate { it.copy(schema = schema, values = Merger.merge(schema.visible, matchesOf(it), it.values)) }
+                mutate {
+                    it.copy(
+                        schema = schema,
+                        values = smartMerge(schema, matchesOf(it), it.values),
+                        spots = signSpots(schema, analysis.spots),
+                    )
+                }
             } catch (e: Exception) {
                 say("No se pudo etiquetar: ${e.message}")
             } finally {
                 _state.update { it.copy(busy = null) }
             }
         }
+    }
+
+    /** Cruza los documentos y vuelve a poner la fecha de hoy donde se pide y sigue vacía. */
+    private fun smartMerge(schema: FormSchema, matches: List<Match>, prev: Map<String, FieldValue>): Map<String, FieldValue> =
+        FormSmarts.applyToday(schema.visible, Merger.merge(schema.visible, matches, prev), today())
+
+    /** Huecos de firma: los del PDF, los que ve la IA y, si falta, uno junto a cada fecha de firma. */
+    private fun signSpots(schema: FormSchema, fromPdf: List<SignSpot>): List<SignSpot> {
+        val all = fromPdf.toMutableList()
+        for (sp in schema.aiSpots) if (all.none { PdfOverlap.near(it.box, sp.box) }) all += sp
+        return all + FormSmarts.signSpotsNearDates(schema.visible, all, schema.pageSizes)
+    }
+
+    private fun today(): FormSmarts.Ymd {
+        val cal = java.util.Calendar.getInstance()
+        return FormSmarts.Ymd(cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH))
     }
 
     // ------------------------------------------------------------------------------------
@@ -249,7 +290,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setValue(f: FormField, value: String) {
         mutate { s ->
             val values = s.values.toMutableMap()
-            values[f.id] = Merger.manual(f, value, values[f.id])
+            values.putAll(FormSmarts.setLinked(s.schema.visible, values, f, value))
             if (f.type == FieldType.RADIO && Merger.truthy(value) && f.group.isNotBlank()) {
                 s.schema.fields.filter { it.type == FieldType.RADIO && it.group == f.group && it.id != f.id }
                     .forEach { other -> values[other.id] = Merger.manual(other, "", values[other.id]) }
@@ -296,7 +337,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mutate { s ->
             val docs = s.docs.filter { it.id != id }
             val matches = matchesOf(s).filter { it.docId != id }
-            s.copy(docs = docs, values = Merger.merge(s.schema.visible, matches, s.values.filterValues { it.status == ValueStatus.MANUAL }))
+            s.copy(docs = docs, values = smartMerge(s.schema, matches, s.values.filterValues { it.status == ValueStatus.MANUAL }))
         }
         _state.value.session?.docs?.firstOrNull { it.id == id }?.let { runCatching { File(it.path).delete() } }
     }
@@ -314,7 +355,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     docs = s.docs.map {
                         if (it.id == docId) it.copy(status = DocStatus.DONE, docType = r.docType, found = r.matches.map { m -> m.fieldId }.distinct().size) else it
                     },
-                    values = Merger.merge(s.schema.visible, all, s.values),
+                    values = smartMerge(s.schema, all, s.values),
                 )
             }
         } catch (e: Exception) {

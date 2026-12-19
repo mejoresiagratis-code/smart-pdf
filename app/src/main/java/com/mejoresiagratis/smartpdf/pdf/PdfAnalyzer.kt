@@ -11,6 +11,7 @@ import com.mejoresiagratis.smartpdf.core.Normalize
 import com.mejoresiagratis.smartpdf.core.PageGeom
 import com.mejoresiagratis.smartpdf.core.PageSize
 import com.mejoresiagratis.smartpdf.core.SignSpot
+import com.mejoresiagratis.smartpdf.core.SignCues
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.SpotSource
 import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
@@ -358,11 +359,15 @@ class PdfAnalyzer {
 
     private fun signatureCues(page: Int, words: List<Word>, lines: List<Box>, g: PageGeom): List<SignSpot> {
         val out = mutableListOf<SignSpot>()
-        for ((i, w) in words.withIndex()) {
-            val t = Normalize.stripAccents(w.text.lowercase()).trim(' ', ':', '.', ',', '(', ')')
-            val next = words.getOrNull(i + 1)?.let { Normalize.stripAccents(it.text.lowercase()) }.orEmpty()
-            val isCue = t in SIG_WORDS || (t == "firma" ) || (t == "firmado" && next.startsWith("por").not())
-            if (!isCue) continue
+        val tw = words.map { SignCues.TextWord(it.text, it.x, it.y, it.w, it.h) }
+        val byText = tw.zip(words).toMap()
+        // Solo etiquetas («Firma:», «Fdo.», «Firma del solicitante»), nunca «firma» dentro de un párrafo.
+        val labels = SignCues.lines(tw).flatMap { line ->
+            line.indices.filter { i -> SignCues.isLabel(line, i) { it in SIG_WORDS } }.map { i -> line to i }
+        }
+        for ((lineWords, li) in labels) {
+            val w = byText.getValue(lineWords[li])
+            val i = words.indexOf(w)
             // ¿Hay una raya cerca (a la derecha en la misma línea o justo debajo)?
             val line = lines.filter { l ->
                 (abs(l.y - w.bottom) < 14f && l.x >= w.x - 10f && l.x - w.right < 120f) ||
@@ -383,6 +388,10 @@ class PdfAnalyzer {
             if (out.none { overlaps(it.box, clamped, 0.2f) }) {
                 out += SignSpot("", clamped, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, label, if (line != null) 0.75f else 0.55f)
             }
+        }
+        // Cierre de contrato: «… en prueba de conformidad, firman…» y una columna por parte.
+        for (b in SignCues.conformitySpots(page, tw, g.displayW, g.displayH)) {
+            if (out.none { overlaps(it.box, b, 0.2f) }) out += SignSpot("", b, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, "Firma de una de las partes", 0.6f)
         }
         return out
     }

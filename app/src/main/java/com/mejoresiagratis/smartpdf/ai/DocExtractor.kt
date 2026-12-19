@@ -78,7 +78,7 @@ class DocExtractor(private val proxy: ClaudeProxy) {
     }
 
     /** PDF pequeño: se manda tal cual (Claude lee su texto y sus imágenes). Grande: se rasteriza. */
-    private fun loadPdf(file: File): List<Block> {
+    internal fun loadPdf(file: File): List<Block> {
         val pages = runCatching {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> r.pageCount } }
         }.getOrDefault(0)
