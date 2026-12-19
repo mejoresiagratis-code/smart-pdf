@@ -15,12 +15,14 @@ return [
         'label_page'    => 'claude-opus-5-5',
         'extract_doc'   => 'claude-opus-5-5',
         'locate_fields' => 'claude-opus-5-5',
+        'profile_doc'   => 'claude-opus-5-5',
     ],
     // Esfuerzo de razonamiento por tarea: low | medium | high.
     'effort' => [
         'label_page'    => 'low',
         'extract_doc'   => 'medium',
         'locate_fields' => 'medium',
+        'profile_doc'   => 'low',
     ],
     'max_tokens' => 16000,
     'api_version' => '2026-10-21',

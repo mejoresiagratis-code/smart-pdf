@@ -40,7 +40,7 @@ class ClaudeProxy(private val settings: Settings) {
     companion object {
         /** Modelo del modo directo. En modo proxy lo decide `claude.config.php`. */
         const val MODEL = "claude-opus-5-5"
-        private val EFFORT = mapOf("label_page" to "low", "extract_doc" to "medium", "locate_fields" to "medium", "ping" to "low")
+        private val EFFORT = mapOf("label_page" to "low", "extract_doc" to "medium", "locate_fields" to "medium", "profile_doc" to "low", "ping" to "low")
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }

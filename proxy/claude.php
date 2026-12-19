@@ -23,7 +23,7 @@ $cfgFile = __DIR__ . '/claude.config.php';
 if (!is_file($cfgFile)) out(500, ['ok' => false, 'error' => 'Falta claude.config.php en el servidor']);
 $cfg = require $cfgFile;
 
-const TASKS = ['label_page', 'extract_doc', 'locate_fields'];
+const TASKS = ['label_page', 'extract_doc', 'locate_fields', 'profile_doc'];
 const MAX_BODY = 30 * 1024 * 1024;
 
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {

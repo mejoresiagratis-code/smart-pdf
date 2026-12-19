@@ -63,6 +63,42 @@ data class FormField(
     val comb: Boolean = false,
     /** La persona lo ha quitado (falso positivo). Se guarda para no volver a proponerlo. */
     val hidden: Boolean = false,
+    /**
+     * Clave de enlace: los campos con la misma clave llevan el mismo dato (la fecha repetida en
+     * cada página, el NIF en la cabecera…). Rellenar uno rellena todos. Vacía = sin enlace.
+     */
+    val linkKey: String = "",
+    /**
+     * Este hueco lleva la fecha de hoy (fecha de firma o de solicitud), o una parte de ella:
+     * «full», «day», «month», «month_name», «year». Vacío = no.
+     */
+    val today: String = "",
+    /** Formato de fecha que pide el formulario («dd/mm/aaaa», «d de mmmm de aaaa»…). */
+    val dateFormat: String = "",
+)
+
+/** Documentación que pide el trámite. */
+@Serializable
+data class RequiredDoc(
+    val name: String,
+    /** Para qué hace falta, en una frase. */
+    val why: String = "",
+    /** true = obligatoria; false = solo en algunos casos. */
+    val mandatory: Boolean = true,
+)
+
+/** Qué es el documento y qué hay que aportar, según Claude. */
+@Serializable
+data class DocProfile(
+    /** «Modelo 790 – Tasa por expedición del DNI», «Contrato de arrendamiento de vivienda». */
+    val title: String = "",
+    /** Organismo o parte que lo emite. */
+    val issuer: String = "",
+    /** Para qué sirve, en una frase. */
+    val purpose: String = "",
+    val requiredDocs: List<RequiredDoc> = emptyList(),
+    /** Avisos breves: plazos, número de copias, si hay que firmar todas las páginas… */
+    val tips: List<String> = emptyList(),
 )
 
 @Serializable
@@ -74,6 +110,10 @@ data class FormSchema(
     val isAcroForm: Boolean,
     /** Ya ha pasado por el etiquetado con IA. */
     val labeled: Boolean = false,
+    /** Qué es el documento y qué documentación pide. null = aún no se ha analizado. */
+    val profile: DocProfile? = null,
+    /** Huecos de firma que propone la IA al ver las páginas. */
+    val aiSpots: List<SignSpot> = emptyList(),
 ) {
     val visible get() = fields.filter { !it.hidden }
 }

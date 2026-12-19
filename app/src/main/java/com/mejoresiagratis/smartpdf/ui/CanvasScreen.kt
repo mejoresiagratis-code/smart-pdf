@@ -93,6 +93,7 @@ import com.mejoresiagratis.smartpdf.core.FieldSource
 import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FieldValue
 import com.mejoresiagratis.smartpdf.core.FormField
+import com.mejoresiagratis.smartpdf.core.FormSmarts
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Normalize
 import com.mejoresiagratis.smartpdf.core.Session
@@ -234,6 +235,14 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                 AiBanner(
                     if (reading == 1) "Claude está leyendo 1 documento" else "Claude está leyendo $reading documentos",
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                )
+            }
+            s.schema.profile?.let { profile ->
+                ProfileCard(
+                    profile = profile,
+                    docs = s.docs,
+                    onAddDocs = { launchDocs() },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
             }
             if (fields.isEmpty() && state.busy == null) {
@@ -383,6 +392,13 @@ private fun FieldSheet(
                 Text(field.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.headlineSmall)
                 val sub = listOf(field.meaning, field.owner.takeIf { it.isNotBlank() }?.let { "de: $it" }).filterNotNull().filter { it.isNotBlank() }
                 if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val twins = FormSmarts.linked(session.schema.visible, field).size
+                if (twins > 0) {
+                    Text(
+                        if (twins == 1) "Enlazado con otro hueco: al cambiarlo se cambian los dos" else "Enlazado con $twins huecos más: al cambiarlo se cambian todos",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             TextButton(onClick = { editMeaning = !editMeaning }) { Text(if (editMeaning) "Cerrar" else "Editar qué es") }
         }
