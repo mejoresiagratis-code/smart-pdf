@@ -120,12 +120,16 @@ import com.mejoresiagratis.smartpdf.core.FieldValue
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSmarts
 import com.mejoresiagratis.smartpdf.core.Merger
+import com.mejoresiagratis.smartpdf.core.Need
 import com.mejoresiagratis.smartpdf.core.Normalize
 import com.mejoresiagratis.smartpdf.core.Progress
+import com.mejoresiagratis.smartpdf.core.Relevance
 import com.mejoresiagratis.smartpdf.core.RequiredDoc
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.ValueStatus
+import com.mejoresiagratis.smartpdf.core.counted
+import com.mejoresiagratis.smartpdf.core.needOf
 import com.mejoresiagratis.smartpdf.ui.theme.EmptyRed
 import com.mejoresiagratis.smartpdf.ui.theme.ManualBlue
 import com.mejoresiagratis.smartpdf.ui.theme.OkGreen
@@ -160,6 +164,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     var selected by remember { mutableStateOf<String?>(null) }
     var showDocs by remember { mutableStateOf(false) }
     var showList by remember { mutableStateOf(false) }
+    var showGuide by remember { mutableStateOf(false) }
     var showConsent by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -193,8 +198,10 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     }
 
     val values = fields.associate { it.id to MainViewModel.valueOf(s, it.id) }
-    val pending = fields.filter { Progress.isPending(it, values.getValue(it.id)) }
-    val progress = Progress.of(fields, values)
+    val counted = s.counted
+    val pending = counted.filter { Progress.isPending(it, values.getValue(it.id)) }
+    val progress = Progress.of(counted, values)
+    val pendingIds = pending.map { it.id }.toSet()
 
     /** Siguiente campo por mirar. [solved]: el que está abierto se acaba de resolver y ya no cuenta. */
     fun nextPending(solved: Boolean = false) {
@@ -202,7 +209,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
         // Los enlazados con el resuelto se rellenan con él, aunque el estado aún no haya llegado aquí.
         val done = if (!solved || cur < 0) emptySet() else (FormSmarts.linked(fields, fields[cur]) + fields[cur]).map { it.id }.toSet()
         val others = (fields.drop(cur + 1) + fields.take(maxOf(cur, 0))).filter { it.id !in done }
-        val next = others.firstOrNull { Progress.isPending(it, values.getValue(it.id)) }
+        val next = others.firstOrNull { it.id in pendingIds }
         when {
             next != null -> selected = next.id
             solved || pending.none { it.id == selected } -> {
@@ -326,12 +333,28 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
                 }
+                val guide = s.schema.asked
+                if (guide != null && guide.questions.isNotEmpty()) {
+                    GuideCard(
+                        guide, s.answers,
+                        skipped = fields.count { s.needOf(it).skip },
+                        doubts = fields.count { s.needOf(it) == Need.DOUBT },
+                        onOpen = { showGuide = true },
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    )
+                } else if (guide == null && withAi && state.busy == null && fields.isNotEmpty() && s.schema.labeled && !s.schema.withoutAi) {
+                    TonalButton(
+                        "Ver qué casillas me hacen falta", icon = Icons.Default.AutoAwesome, beta = true, onClick = { vm.findGuide() },
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    )
+                }
                 s.schema.profile?.let { profile ->
                     ProfileCard(
                         profile = profile,
                         docs = s.docs,
                         idKind = s.idKind,
                         onIdKind = { vm.setIdKind(it) },
+                        needOf = { Relevance.docNeed(it.name, s.schema.docRules, s.schema.guide, s.answers) },
                         onAddFor = { askDocs(it) },
                         onAddDocs = { askDocs() },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
@@ -372,7 +395,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     // Una casilla que no propone la IA se marca y desmarca tocándola; su ficha se abre manteniendo pulsado.
                     val direct = Progress.isBox(f) && (v.status == ValueStatus.EMPTY || v.status == ValueStatus.MANUAL)
                     FieldOverlay(
-                        m, f, v, selected == f.id,
+                        m, f, v, selected == f.id, skipped = s.needOf(f).skip,
                         onClick = { if (direct) vm.setValue(f, if (Merger.truthy(v.value)) "" else Merger.CHECKED) else selected = f.id },
                         onLongClick = { selected = f.id },
                     )
@@ -412,6 +435,15 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
         }
     }
 
+    if (showGuide) s.schema.asked?.let { g ->
+        ModalBottomSheet(onDismissRequest = { showGuide = false }) {
+            GuideSheet(
+                g, s.answers, skipped = fields.count { s.needOf(it).skip },
+                onAnswer = { id, a -> vm.answer(id, a) }, onDone = { showGuide = false },
+            )
+        }
+    }
+
     if (showSettings) SettingsDialog(vm) { showSettings = false }
 
     if (showList) {
@@ -448,9 +480,14 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    // Sin marcar no es un fallo: la casilla se ve en gris, no en rojo.
-    val color = if (Progress.isBox(f) && v.status == ValueStatus.EMPTY) MaterialTheme.colorScheme.outline else statusColor(v.status)
+private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected: Boolean, skipped: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    // Sin marcar no es un fallo, ni vacío lo que no hace falta: se ven en gris, no en rojo.
+    val color = when {
+        v.status != ValueStatus.EMPTY -> statusColor(v.status)
+        skipped -> MaterialTheme.colorScheme.outlineVariant
+        Progress.isBox(f) -> MaterialTheme.colorScheme.outline
+        else -> statusColor(v.status)
+    }
     Box(
         Modifier
             .boxAt(m, f.box)
@@ -514,7 +551,16 @@ private fun ColumnScope.FieldSheet(
     LaunchedEffect(field.id) { scroll.scrollTo(0) }
 
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        StatusPill(value.status, if (Progress.isLeftBlank(value) && isText) "En blanco" else shortStatusText(value.status))
+        val skipped = value.status == ValueStatus.EMPTY && session.needOf(field).skip
+        StatusPill(
+            if (skipped) ValueStatus.MANUAL else value.status,
+            when {
+                skipped && field.office -> "De la oficina"
+                skipped -> "No te hace falta"
+                Progress.isLeftBlank(value) && isText -> "En blanco"
+                else -> shortStatusText(value.status)
+            },
+        )
         if (left > 0) {
             Spacer(Modifier.width(10.dp))
             Text(if (left == 1) "Queda 1" else "Quedan $left", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -568,6 +614,9 @@ private fun ColumnScope.FieldSheet(
             }
             HorizontalDivider()
         }
+
+        // --- Si hace falta ---
+        if (value.value.isBlank()) Relevance.explain(field, session.schema.guide, session.answers)?.let { Notice(it, warn = false) }
 
         // --- Por qué revisar ---
         (value.message ?: statusReason(value.status))?.let { Notice(it) }
@@ -637,7 +686,7 @@ private fun ColumnScope.FieldSheet(
             field.owner.takeIf { it.isNotBlank() }?.let { "de $it" },
         ).joinToString(" · ")
         Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        val twins = FormSmarts.linked(session.schema.visible, field).size
+        val twins = FormSmarts.linked(session.schema.fillable, field).size
         if (twins > 0) {
             Text(
                 if (twins == 1) "Enlazado con otro hueco: al cambiarlo se cambian los dos" else "Enlazado con $twins huecos más: al cambiarlo se cambian todos",
@@ -802,24 +851,27 @@ private fun openDoc(ctx: Context, d: SourceDoc) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FieldList(s: Session, onLeaveAllBlank: () -> Unit, onOpen: (FormField) -> Unit) {
     var filter by remember { mutableStateOf(0) }
     val all = s.schema.fields
     val shown = when (filter) {
-        0 -> all.filter { !it.hidden && Progress.isPending(it, MainViewModel.valueOf(s, it.id)) }
+        0 -> s.counted.filter { Progress.isPending(it, MainViewModel.valueOf(s, it.id)) }
         1 -> all.filter { !it.hidden }
+        3 -> all.filter { !it.hidden && s.needOf(it).skip }
         else -> all.filter { it.hidden }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
         SheetTitle("Campos del PDF")
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(filter == 0, { filter = 0 }, { Text("Por mirar") })
             FilterChip(filter == 1, { filter = 1 }, { Text("Todos") })
+            if (all.any { !it.hidden && s.needOf(it).skip }) FilterChip(filter == 3, { filter = 3 }, { Text("No te hacen falta") })
             FilterChip(filter == 2, { filter = 2 }, { Text("Quitados") })
         }
-        val empty = Progress.of(s.schema.visible, s.values).empty
+        val empty = Progress.of(s.counted, s.values).empty
         if (filter == 0 && empty > 0) {
             TextButton(onClick = onLeaveAllBlank) { Text(if (empty == 1) "Dejar en blanco el que está vacío" else "Dejar en blanco los $empty vacíos") }
         }
@@ -830,7 +882,7 @@ private fun FieldList(s: Session, onLeaveAllBlank: () -> Unit, onOpen: (FormFiel
             items(shown, key = { it.id }) { f ->
                 val v = MainViewModel.valueOf(s, f.id)
                 Row(Modifier.fillMaxWidth().clickable { onOpen(f) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(statusColor(v.status)))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (v.status == ValueStatus.EMPTY && s.needOf(f).skip) MaterialTheme.colorScheme.outlineVariant else statusColor(v.status)))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(f.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

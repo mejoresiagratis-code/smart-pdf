@@ -73,6 +73,7 @@ import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.counted
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.sign.SignatureCanvas
 import com.mejoresiagratis.smartpdf.sign.SignatureCropDialog
@@ -215,11 +216,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                 s.schema.visible.filter { it.box.page == m.page }.forEach { f ->
                     val v = s.values[f.id]?.value.orEmpty()
                     val shown = if (f.type == FieldType.CHECKBOX || f.type == FieldType.RADIO) (if (Merger.truthy(v)) "X" else "") else v
-                    if (shown.isNotBlank()) {
-                        Box(Modifier.boxAt(m, f.box), contentAlignment = Alignment.CenterStart) {
-                            BoxText(shown, f.box.h, m)
-                        }
-                    }
+                    if (shown.isNotBlank()) PrintedText(shown, f, m)
                 }
                 // Huecos sugeridos
                 free.filter { it.box.page == m.page }.forEach { sp ->
@@ -284,10 +281,10 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
     }
 }
 
-/** Lo que conviene saber antes de dar el PDF por terminado. Vacío = todo en orden. */
+/** Lo que conviene saber antes de dar el PDF por terminado. Lo que está en gris no cuenta. Vacío = todo en orden. */
 private fun beforeGenerating(s: Session): List<String> {
     val fields = s.schema.visible
-    val p = Progress.of(fields, s.values)
+    val p = Progress.of(s.counted, s.values)
     val invalid = fields.count { f -> s.values[f.id]?.let { Progress.isInvalidManual(it) } == true }
     return listOfNotNull(
         "No has puesto ninguna firma.".takeIf { s.placements.none { it.kind == SpotKind.SIGNATURE } },

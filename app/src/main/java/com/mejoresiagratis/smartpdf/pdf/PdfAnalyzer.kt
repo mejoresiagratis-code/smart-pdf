@@ -49,6 +49,11 @@ data class Analysis(
     val pagesWithoutText: List<Int>,
     val isXfa: Boolean,
     val encrypted: Boolean,
+    /**
+     * El texto dos veces: ordenado como se ve y en el orden interno del PDF. Con columnas, una
+     * frase puede quedar entera solo en uno de los dos.
+     */
+    val text: String = "",
 )
 
 /**
@@ -121,6 +126,8 @@ class PdfAnalyzer {
                 pagesWithoutText = noText,
                 isXfa = isXfa,
                 encrypted = encrypted,
+                text = words.joinToString(" ") { it.text } + "\n\n" +
+                    runCatching { PDFTextStripper().apply { setSortByPosition(false) }.getText(doc) }.getOrDefault(""),
             )
         }
     }

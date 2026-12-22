@@ -75,6 +75,8 @@ fun TonalButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    /** Función en pruebas: lleva la etiqueta «BETA». */
+    beta: Boolean = false,
 ) {
     FilledTonalButton(
         onClick = onClick, enabled = enabled, shape = PillShape, contentPadding = PaddingValues(horizontal = 18.dp),
@@ -83,16 +85,33 @@ fun TonalButton(
             contentColor = MaterialTheme.colorScheme.primary,
         ),
         modifier = modifier.heightIn(min = ButtonHeight),
-    ) { ButtonContent(text, icon, null) }
+    ) { ButtonContent(text, icon, null, beta) }
+}
+
+/** Marca una función que todavía está en pruebas. */
+@Composable
+fun BetaTag(modifier: Modifier = Modifier) {
+    val f = SmartPdf.fields
+    Text(
+        "BETA", style = MaterialTheme.typography.labelSmall, color = f.aiText, maxLines = 1,
+        modifier = modifier.clip(PillShape).background(f.aiBg).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }
 
 @Composable
-private fun RowScope.ButtonContent(text: String, icon: ImageVector?, trailingIcon: ImageVector?) {
+private fun RowScope.ButtonContent(text: String, icon: ImageVector?, trailingIcon: ImageVector?, beta: Boolean = false) {
     if (icon != null) {
         Icon(icon, null, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
     }
-    Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+        text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = if (beta) Modifier.weight(1f, fill = false) else Modifier,
+    )
+    if (beta) {
+        Spacer(Modifier.width(8.dp))
+        BetaTag()
+    }
     if (trailingIcon != null) {
         Spacer(Modifier.width(6.dp))
         Icon(trailingIcon, null, Modifier.size(20.dp))
