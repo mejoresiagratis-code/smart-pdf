@@ -97,6 +97,8 @@ class PdfAnalyzer {
 
             // 2) Huecos de firma por texto y detección en PDF plano
             val pageCount = pages.size
+            // En un formulario con sus campos puestos, las hojas sin ninguno son instrucciones.
+            val isForm = fields.size >= FORM_FIELDS
             for (p in 0 until pageCount) {
                 val pw = byPage[p].orEmpty()
                 val g = geoms[p]
@@ -106,7 +108,7 @@ class PdfAnalyzer {
 
                 val pageHasAcroFields = fields.any { it.box.page == p && it.source == FieldSource.ACROFORM }
                 if (!pageHasAcroFields) {
-                    val flat = detectFlat(p, pw, vec, g, spots.filter { it.box.page == p })
+                    val flat = detectFlat(p, pw, vec, g, spots.filter { it.box.page == p }, isForm)
                     fields += flat
                 }
             }
@@ -346,7 +348,7 @@ class PdfAnalyzer {
         }
     }
 
-    private fun detectFlat(page: Int, words: List<Word>, vec: VectorScan?, g: PageGeom, pageSpots: List<SignSpot>): List<FormField> {
+    private fun detectFlat(page: Int, words: List<Word>, vec: VectorScan?, g: PageGeom, pageSpots: List<SignSpot>, isForm: Boolean): List<FormField> {
         val out = mutableListOf<FormField>()
         val pageW = g.displayW
         fun inSpot(b: Box) = pageSpots.any { overlaps(it.box, b, 0.2f) || (abs(it.box.bottom - b.y) < 8f && b.x < it.box.right && b.right > it.box.x) }
@@ -380,6 +382,7 @@ class PdfAnalyzer {
                 if (b.w >= 18f && free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.8f)
             }
         }
+        if (isForm) return out // lo que sigue son indicios más débiles
         // d) Rayas dibujadas sin texto encima
         for (l in vec?.lines.orEmpty()) {
             if (l.w > pageW * 0.85f) continue // bordes de tabla / separadores de página
@@ -426,6 +429,12 @@ class PdfAnalyzer {
             // «Firma del solicitante» y, más abajo, «Fdo.:» son la misma firma.
             val same = l.isName && titles.any { t -> l.y > t.y && l.y - t.bottom < 120f && l.x < t.x + 120f && l.right > t.x - 20f }
             if (same) continue
+            // «Firmas:» y debajo un recuadro por firmante, con quién es en el nombre del campo.
+            if (l.text.trim().lowercase().startsWith("firmas")) for (f in SignSpots.boxesUnder(box, fields)) {
+                fields -= f
+                val who = f.acroName.orEmpty().substringAfterLast('.')
+                out += SignSpot("", f.box, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, "Firma: $who".take(80), 0.7f, other = SignSpots.isOther(who))
+            }
             // El recuadro de la firma puede ser un campo de texto sin nombre: ahí se firma, no se escribe.
             val field = if (l.isName) null else SignSpots.boxUnder(box, fields)
             if (field != null) fields -= field
@@ -478,6 +487,7 @@ class PdfAnalyzer {
 
     companion object {
         const val FILLER_CHARS = Fillers.CHARS
+        private const val FORM_FIELDS = 20
         const val BOX_CHARS = "☐□❏❑▢◻"
         private val SIG_WORDS = setOf("firma", "firmas", "fdo", "fdo.", "firmado", "signature", "signed", "firma:", "rubrica")
 

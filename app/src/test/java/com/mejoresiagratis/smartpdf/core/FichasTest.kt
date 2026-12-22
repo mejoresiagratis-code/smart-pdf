@@ -74,4 +74,37 @@ class FichasTest {
         val s = schema(hashOf("Subsidio")).copy(fields = listOf(name, office))
         assertEquals(listOf(false, true), Fichas.apply(s).fields.map { it.office })
     }
+
+    @Test fun `la documentacion de las fichas usa preguntas que existen y no repite nombres`() {
+        for (f in Fichas.all.filter { it.papers.isNotEmpty() }) {
+            val ids = (f.questions + f.paperQuestions).map { it.id }
+            assertEquals(f.name, ids.size, ids.toSet().size)
+            assertEquals(f.name, f.papers.size, f.papers.map { it.name }.toSet().size)
+            assertTrue(f.name, f.papers.all { p -> (p.anyOf + p.andAnyOf).all { it in ids } && (p.anyOf.isNotEmpty() || p.andAnyOf.isEmpty()) })
+            assertTrue(f.name, f.paperQuestions.all { it.id.startsWith(DocRules.EXTRA_ID) })
+            // No debe salir «¿Con qué documento te identificas?» por papeles de otra persona.
+            assertTrue(f.name, DocKinds.idChoices(f.profileFor(null).requiredDocs).isEmpty())
+        }
+    }
+
+    @Test fun `la documentacion cambia con las respuestas, tambien sin IA`() {
+        val s = Fichas.apply(schema(hashOf("EX-03")))
+        fun shown(vararg yes: String): List<String> {
+            var a = s.asked!!.questions.filter { it.group.isEmpty() }.associate { it.id to Answer.NO }
+            for (id in yes) a = Relevance.answer(s.asked!!, a, id, Answer.YES)
+            return s.profile!!.requiredDocs.map { it.name }.filter { Relevance.docNeed(it, s.docRules, s.guide, a) != Need.NOT_NEEDED }
+        }
+        val home = shown("inicial", "doc:hogar")
+        assertTrue(home.any { it.startsWith("Última declaración de la renta") })
+        assertTrue(home.none { it.startsWith("Escritura") || it.startsWith("Resolución") })
+        // En una renovación no se pide nada de la empresa, aunque se dejara contestado.
+        assertEquals(listOf("Pasaporte", "Resolución"), shown("renovacion", "doc:sociedad", "doc:prestacion").map { it.substringBefore(' ') })
+    }
+
+    @Test fun `la ficha conserva lo que la IA dijo del documento`() {
+        val s = Fichas.apply(Fichas.apply(schema(hashOf("EX-11")).copy(profile = DocProfile(title = "Larga duración", purpose = "Para…", tips = listOf("Plazo")))))
+        assertEquals("Larga duración", s.profile!!.title)
+        assertEquals("Para…", s.profile!!.purpose)
+        assertEquals(1, s.profile!!.tips.count { it == "Plazo" })
+    }
 }

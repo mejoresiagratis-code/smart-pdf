@@ -27,7 +27,34 @@ data class Ficha(
     val office: List<Band> = emptyList(),
     /** Frases que identifican el formulario cuando no hay [hash]. */
     val title: List<String> = emptyList(),
+    /** Documentación que hay que aportar. Vacía si no se ha revisado: entonces la dice la IA. */
+    val papers: List<Paper> = emptyList(),
+    /** Preguntas que solo sirven para saber qué documentación aportar. */
+    val paperQuestions: List<Question> = emptyList(),
+    /** De dónde sale [papers] y otros avisos. */
+    val tips: List<String> = emptyList(),
 ) {
+    /** Un documento que se aporta siempre, o solo si se cumple [anyOf] y, si lo hay, [andAnyOf]. */
+    data class Paper(
+        val name: String, val why: String = "",
+        val anyOf: List<String> = emptyList(), val andAnyOf: List<String> = emptyList(),
+        val mandatory: Boolean = true,
+    )
+
+    /** Qué hay que aportar, con lo que ya se supiera del documento ([known]). */
+    fun profileFor(known: DocProfile?): DocProfile {
+        val p = known ?: DocProfile()
+        return p.copy(
+            title = p.title.ifBlank { name },
+            requiredDocs = papers.map { RequiredDoc(it.name, it.why, it.mandatory) },
+            tips = (tips + p.tips).distinct(),
+        )
+    }
+
+    fun docRules() = DocRules(
+        questions, papers.filter { it.anyOf.isNotEmpty() }.map { DocRule(it.name, it.anyOf, it.andAnyOf) }, paperQuestions,
+    )
+
     /** Franja de una página (desde 0), en puntos y contando desde arriba. */
     data class Band(
         val page: Int, val top: Float, val bottom: Float,
@@ -127,6 +154,37 @@ object Fichas {
     /** El impreso repite la hoja para el interesado: la misma franja en las dos páginas. */
     private fun copies(a: Int, b: Int, band: Ficha.Band) = listOf(band.copy(page = a), band.copy(page = b))
 
+    private const val LEGAL = "Representante legal, en su caso"
+    private const val LEGAL_MINOR = "Representante legal (menor/tutelado…), en su caso"
+    private const val NOTICES = "se indiquen en el apartado “domicilio a efectos de notificaciones” o, en su defecto, al solicitante"
+    private const val WHO_ACTS = "¿Interviene un representante legal?"
+    private const val OTHER_NAMES = "¿Cuántos nombres más has usado, además del actual?"
+    private const val MINORS = "¿Cuántos hijos menores de edad tienes?"
+    private const val HAS_MINORS = "En el caso de que tuviese hijos menores de edad"
+    private const val SURNAMES = "¿Con qué apellidos se inscribirá?"
+
+    private const val HIRES = "¿Quién contrata?"
+    private const val WORK_NOW = "Si es una renovación, ¿cuál es tu situación laboral?"
+    private const val BUSINESS_NOW = "Si es una renovación, ¿cómo está tu actividad?"
+    private const val MOTHER_TONGUE = "¿Tu lengua materna es el español?"
+    private const val NOT_RENEWAL = "No es una renovación"
+
+    /** Identificador de una pregunta que solo cambia la documentación. */
+    private fun doc(id: String) = DocRules.EXTRA_ID + id
+
+    private val schoolAge = Question(doc("escolar"), "¿Tienes a tu cargo menores en edad de escolarización obligatoria?")
+    private val passport = Ficha.Paper("Pasaporte completo en vigor (copia de todas las hojas)", "O título de viaje, o cédula de inscripción.")
+    private const val FOREIGN = "Los documentos extranjeros van traducidos por traductor jurado y legalizados o apostillados, salvo que estén exentos."
+    private fun official(sheets: String) =
+        "Lista tomada de $sheets del Ministerio de Inclusión, consultadas el 22-12-2026, para los casos más habituales. Compruébala antes de presentar."
+
+    private val legal = Question("legal", "¿Actúa por la persona extranjera un representante legal (padre, madre, tutor…)?")
+    private val notices = Question("notificaciones", "¿Quieres las notificaciones en un domicilio distinto del de quien la pide?")
+    /** Nacionalidad, hoja 4: la documentación de cada caso, en dos columnas. */
+    private fun documents(top: Float, bottom: Float, case: String, quote: String, right: Boolean) = Ficha.Section(
+        copies(3, 8, if (right) Ficha.Band(3, top, bottom, left = 290f) else Ficha.Band(3, top, bottom, right = 290f)), listOf(case), quote,
+    )
+
     private val representative = Question("representante", "¿Presenta la solicitud otra persona en nombre de quien la pide?")
 
     /** Extranjería: el apartado del representante lleva una nota que dice cuándo se rellena. */
@@ -156,23 +214,249 @@ object Fichas {
                 Question("renovacion", "Renovación", T),
                 Question("ampliacion", "Ampliar a otras comunidades autónomas", T),
                 Question("sociedad", "¿La actividad la lleva una sociedad (persona jurídica)?"),
-                Question("legal", "¿Actúa por la persona extranjera un representante legal (padre, madre, tutor…)?"),
+                legal,
                 representative,
-                Question("notificaciones", "¿Quieres las notificaciones en un domicilio distinto del de quien la pide?"),
+                notices,
             ),
             rules = listOf(
-                Ficha.Section(Ficha.Band(0, 310f, 325f), listOf("legal"), "Representante legal, en su caso"),
+                Ficha.Section(Ficha.Band(0, 310f, 325f), listOf(legal.id), LEGAL),
                 Ficha.Section(Ficha.Band(0, 389f, 406f, right = 450f), listOf("sociedad"), "Rellenar en caso de constituirse en persona jurídica"),
                 Ficha.Section(Ficha.Band(0, 523f, 608f), listOf(representative.id), REPRESENTATIVE),
-                Ficha.Section(
-                    Ficha.Band(0, 654f, 722f), listOf("notificaciones"),
-                    "se indiquen en el apartado “domicilio a efectos de notificaciones” o, en su defecto, al solicitante",
-                ),
+                Ficha.Section(Ficha.Band(0, 654f, 722f), listOf(notices.id), NOTICES),
                 Ficha.Section(Ficha.Band(1, 124f, 162f), listOf("inicial"), "Supuesto general de residente fuera de España (art. 85)"),
                 Ficha.Section(Ficha.Band(1, 207f, 245f), listOf("renovacion"), "Titular de autorización de residencia temporal y trabajo cuenta propia Inicial/Renovada"),
                 Ficha.Section(Ficha.Band(1, 289f, 299f), listOf("ampliacion"), "Misma actividad en varias Comunidades Autónomas"),
             ),
             quotesInText = true,
+            paperQuestions = listOf(
+                Question(doc("sigue"), "Sigo con la misma actividad", BUSINESS_NOW),
+                Question(doc("cese"), "Tengo concedida la protección por cese de actividad", BUSINESS_NOW),
+                Question(doc("fin"), "Se interrumpió por causas ajenas a mí", BUSINESS_NOW),
+                Question(doc("familiar"), "Un familiar tiene medios para mantenerme", BUSINESS_NOW),
+                Question(doc("inicial"), NOT_RENEWAL, BUSINESS_NOW),
+                schoolAge,
+            ),
+            papers = listOf(
+                passport,
+                Ficha.Paper("Certificado de antecedentes penales", "De los países donde has vivido los cinco años antes de entrar en España.", listOf("inicial")),
+                Ficha.Paper(
+                    "Licencias o permisos para abrir el negocio, y cómo está cada uno",
+                    "En comercios y servicios de hasta 750 m², la declaración responsable o la comunicación previa.", listOf("inicial"),
+                ),
+                Ficha.Paper("Título o acreditación profesional", "Con la homologación o la colegiación, si se exigen.", listOf("inicial")),
+                Ficha.Paper("Prueba de la inversión prevista y del empleo que crea", "Vale el informe de valoración de ATA, UPTA, CIAE, OPA o UATAE.", listOf("inicial")),
+                Ficha.Paper("Concesión de la protección por cese de actividad", "", listOf("renovacion"), listOf(doc("cese"))),
+                Ficha.Paper("Acreditación de la causa ajena a ti", "", listOf("renovacion"), listOf(doc("fin"))),
+                Ficha.Paper("Acreditación del parentesco y de los medios económicos del familiar", "", listOf("renovacion"), listOf(doc("familiar"))),
+                Ficha.Paper("Informe de escolarización de los menores", "", listOf("renovacion"), listOf(schoolAge.id)),
+            ),
+            tips = listOf(official("las hojas informativas 14 y 15"), FOREIGN, "Para ampliar a otras comunidades autónomas no hay lista: pregunta en la Oficina de Extranjería."),
+        ),
+        Ficha(
+            hash = "68c03d971fb7d312e32fce4f6285d0a6e07be91ced0e6617465907243280e309",
+            name = "EX-03, residencia y trabajo por cuenta ajena",
+            questions = listOf(
+                Question("inicial", "Autorización inicial", T),
+                Question("renovacion", "Renovación", T),
+                legal,
+                Question("empresa", "¿La empresa actúa por medio de un representante legal?"),
+                representative,
+                notices,
+            ),
+            rules = listOf(
+                Ficha.Section(Ficha.Band(0, 305f, 320f), listOf(legal.id), LEGAL_MINOR),
+                Ficha.Section(Ficha.Band(0, 471f, 488f), listOf("empresa"), LEGAL),
+                Ficha.Section(Ficha.Band(0, 532f, 661f), listOf("inicial"), "DATOS DEL CONTRATO DE TRABAJO EN AUTORIZACIÓN INICIAL"),
+                Ficha.Section(Ficha.Band(0, 709f, 805f), listOf(representative.id), REPRESENTATIVE),
+                Ficha.Section(Ficha.Band(1, 96f, 166f), listOf(notices.id), NOTICES),
+                Ficha.Section(
+                    listOf(Ficha.Band(1, 236f, 274f, left = 500f), Ficha.Band(1, 294f, 493f)),
+                    listOf("inicial"), "CONTRATO INFERIOR A UN AÑO",
+                ),
+                Ficha.Section(Ficha.Band(1, 524f, 603f), listOf("renovacion"), "Titular de autorización de residencia temporal y trabajo cuenta ajena inicial/renovada"),
+            ),
+            quotesInText = true,
+            paperQuestions = listOf(
+                Question(doc("sociedad"), "Una sociedad (S.L., S.A., cooperativa…)", HIRES),
+                Question(doc("autonomo"), "Una persona autónoma", HIRES),
+                Question(doc("hogar"), "Una familia, para empleo de hogar", HIRES),
+                Question(doc("nadie"), "Es una renovación", HIRES),
+                Question(doc("igual"), "Sigo en el mismo trabajo", WORK_NOW),
+                Question(doc("nuevo"), "Tengo un contrato nuevo o con otra empresa", WORK_NOW),
+                Question(doc("fin"), "Se acabó mi contrato por causas ajenas a mí", WORK_NOW),
+                Question(doc("prestacion"), "Cobro una prestación por desempleo o de inserción", WORK_NOW),
+                Question(doc("violencia"), "Dejé el trabajo por violencia de género o sexual", WORK_NOW),
+                Question(doc("inicial"), NOT_RENEWAL, WORK_NOW),
+                schoolAge,
+            ),
+            papers = listOf(
+                passport,
+                Ficha.Paper("Contrato de trabajo firmado, en modelo oficial", anyOf = listOf("inicial")),
+                Ficha.Paper("Título o acreditación profesional", "Si la profesión lo exige.", listOf("inicial"), mandatory = false),
+                Ficha.Paper("Acreditación de que no se aplica la situación nacional de empleo", "Si marcas uno de los supuestos de exención.", listOf("inicial"), mandatory = false),
+                Ficha.Paper("Identificación fiscal de quien contrata", "O su consentimiento para comprobarla.", listOf("inicial")),
+                Ficha.Paper(
+                    "Escritura de constitución inscrita y poder de quien firma por la empresa", "",
+                    listOf("inicial"), listOf(doc("sociedad")),
+                ),
+                Ficha.Paper(
+                    "Solvencia de la empresa en los últimos tres años", "IRPF, IVA, Impuesto sobre Sociedades o informe de vida laboral de la empresa.",
+                    listOf("inicial"), listOf(doc("sociedad"), doc("autonomo")),
+                ),
+                Ficha.Paper("Memoria descriptiva del puesto", "", listOf("inicial"), listOf(doc("sociedad"), doc("autonomo"))),
+                Ficha.Paper("Última declaración de la renta o certificado de ingresos de quien emplea", "", listOf("inicial"), listOf(doc("hogar"))),
+                Ficha.Paper("Contrato de trabajo nuevo", "", listOf("renovacion"), listOf(doc("nuevo"))),
+                Ficha.Paper("Acreditación de que el contrato terminó por causas ajenas a ti", "", listOf("renovacion"), listOf(doc("fin"))),
+                Ficha.Paper("Inscripción como demandante de empleo o prueba de que buscas trabajo", "", listOf("renovacion"), listOf(doc("fin"))),
+                Ficha.Paper("Resolución que concede la prestación", "", listOf("renovacion"), listOf(doc("prestacion"))),
+                Ficha.Paper(
+                    "Acreditación de la violencia y de que el contrato terminó por ese motivo", "Por ejemplo, orden de protección o informe del Ministerio Fiscal.",
+                    listOf("renovacion"), listOf(doc("violencia")),
+                ),
+                Ficha.Paper("Informe de escolarización de los menores", "", listOf("renovacion"), listOf(schoolAge.id)),
+            ),
+            tips = listOf(official("las hojas informativas 12 y 13"), FOREIGN),
+        ),
+        Ficha(
+            hash = "4f5fce6795ef212876219ba7c20bab03aa10c7c5ec89abc8fb52b360fa4426b8",
+            name = "EX-11, residencia de larga duración",
+            questions = listOf(
+                Question("larga", "Residencia de larga duración", T),
+                Question("largaUE", "Residencia de larga duración-UE", T),
+                legal,
+                representative,
+                notices,
+            ),
+            rules = listOf(
+                Ficha.Section(Ficha.Band(0, 332f, 350f), listOf(legal.id), "(menor/tutelado…), en su caso"),
+                Ficha.Section(Ficha.Band(0, 440f, 526f), listOf(representative.id), REPRESENTATIVE),
+                Ficha.Section(Ficha.Band(0, 586f, 658f), listOf(notices.id), NOTICES),
+                Ficha.Section(Ficha.Band(1, 117f, 262f), listOf("larga"), "Supuesto general 5 años de residencia continuada en España (art. 183.1)"),
+                Ficha.Section(Ficha.Band(1, 307f, 380f), listOf("largaUE"), "con recursos económicos y seguro de enfermedad (art. 176.1.a)"),
+            ),
+            quotesInText = true,
+            paperQuestions = listOf(
+                Question(doc("especial"), "¿Pides la larga duración por un supuesto distinto del general de cinco años?"),
+                schoolAge,
+            ),
+            papers = listOf(
+                passport,
+                Ficha.Paper("Justificante del pago de la tasa"),
+                Ficha.Paper("Certificado de antecedentes penales", "Del país de origen o de donde has vivido los últimos cinco años, si procede.", mandatory = false),
+                Ficha.Paper("Acreditación del supuesto que marcas", "Pensión, nacimiento en España, tutela, refugio…", listOf("larga"), listOf(doc("especial"))),
+                Ficha.Paper("Informe de escolarización de los menores", "", listOf("larga"), listOf(schoolAge.id)),
+                Ficha.Paper("Acreditación de ingresos fijos y regulares suficientes", "Para ti y, si la tienes, tu familia.", listOf("largaUE")),
+                Ficha.Paper("Seguro de enfermedad", "", listOf("largaUE")),
+                Ficha.Paper(
+                    "Acreditación de periodos anteriores de residencia", "Si cuentas tiempo con tarjeta azul-UE, estudios, investigación o protección internacional.",
+                    listOf("largaUE"), mandatory = false,
+                ),
+            ),
+            tips = listOf(official("las hojas informativas 49 y 50"), FOREIGN),
+        ),
+        // El ejemplar para la Administración (hojas 1 a 5) y, después, el del interesado.
+        Ficha(
+            hash = "6433e1c058f5aceccf174dbffa419f98da63610d32291351cf499792f91b2f7f",
+            name = "Nacionalidad española por residencia",
+            questions = listOf(
+                Question("general", "Caso general", T),
+                Question("reducido", "Dos años: país iberoamericano, Andorra, Filipinas, Guinea Ecuatorial o Portugal", T),
+                Question("sefardi", "Dos años: origen sefardí", T),
+                Question("nacido", "Nacido en España", T),
+                Question("optar", "No ejercí a tiempo el derecho a optar", T),
+                Question("tutela", "He estado en tutela, guarda o acogimiento", T),
+                Question("casadoEsp", "Casado/a con español/a", T),
+                Question("viudoEsp", "Viudo/a de español/a", T),
+                Question("descendiente", "Descendiente de español", T),
+                Question("refugiado", "Refugiado o apátrida", T),
+                Question("nombres0", "Ninguno", OTHER_NAMES),
+                Question("nombres1", "Uno", OTHER_NAMES),
+                Question("nombres2", "Dos", OTHER_NAMES),
+                Question("casado", "¿Estás casado/a?"),
+            ) + CHILDREN.map { Question("menores${it.first}", it.second, MINORS) } + listOf(
+                Question("militar", "¿Formas parte del personal de las Fuerzas Armadas?"),
+                Question("legal0", "No, la pide una persona adulta por sí misma", WHO_ACTS),
+                Question("legal14", "Sí: menor de 14 años o capacidad modificada judicialmente", WHO_ACTS),
+                Question("legal18", "Sí, asistiendo a la persona: de 14 a 17 años, o puede actuar por sí misma", WHO_ACTS),
+                Question("dos", "¿Son dos los representantes legales?"),
+                Question("poder", "¿Presenta la solicitud alguien con un mandato o poder tuyo?"),
+                Question("papel", "¿Quieres las notificaciones en papel, y no electrónicas?"),
+                Question("apellidos2", "Tengo dos apellidos", SURNAMES),
+                Question("apellidos1", "Tengo uno y puedo acreditar el de mi madre", SURNAMES),
+                Question("apellidosDup", "Tengo uno y no conozco el de mi madre", SURNAMES),
+                Question("apellidosUso", "No puedo acreditar quiénes son mis padres", SURNAMES),
+                Question("otrosDocs", "¿Vas a añadir otros documentos que no estén en la lista?"),
+            ),
+            rules = listOf(
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 285f, 307f)), listOf("nombres1", "nombres2"), "En caso afirmativo, indíquelos"),
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 313f, 334f)), listOf("nombres2"), "En caso afirmativo, indíquelos"),
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 434f, 480f)), listOf("casado"), "En el caso de estar casado/a, indique los datos del cónyuge"),
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 514f, 531f)), listOf("menores1", "menores2", "menores3", "menores4"), HAS_MINORS),
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 531f, 549f)), listOf("menores2", "menores3", "menores4"), HAS_MINORS),
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 549f, 567f)), listOf("menores3", "menores4"), HAS_MINORS),
+                Ficha.Section(copies(0, 5, Ficha.Band(0, 567f, 636f)), listOf("menores4"), HAS_MINORS),
+                Ficha.Section(
+                    copies(0, 5, Ficha.Band(0, 730f, 751f)), listOf("militar"),
+                    "Si el interesado forma parte del personal al servicio de las Fuerzas Armadas",
+                ),
+                Ficha.Section(
+                    copies(1, 6, Ficha.Band(1, 270f, 377f)) + copies(1, 6, Ficha.Band(1, 527f, 575f)),
+                    listOf("legal14", "legal18"), "Representante legal (si procede)",
+                ),
+                Ficha.Section(
+                    copies(1, 6, Ficha.Band(1, 400f, 510f)), listOf("dos"),
+                    "firmada por ambos representantes legales o por el representante legal, según proceda",
+                ),
+                Ficha.Section(
+                    copies(1, 6, Ficha.Band(1, 636f, 747f)) + copies(3, 8, Ficha.Band(3, 231f, 244f, right = 290f)),
+                    listOf("poder"), "Representante voluntario (si procede)",
+                ),
+                // Localidad, provincia, código postal, correo y teléfonos son los mismos campos que en la hoja 2.
+                Ficha.Section(copies(2, 7, Ficha.Band(2, 354f, 376f)), listOf("papel"), "No consiento en recibir notificaciones electrónicas"),
+                documents(185f, 235f, "casadoEsp", "Certificado de convivencia o empadronamiento conjunto con el", right = true),
+                documents(264f, 324f, "viudoEsp", "Documentación adicional para personas viudas de español/a", right = true),
+                documents(350f, 365f, "refugiado", "Documentación adicional para personas con estatus de refugiado o asilo", right = true),
+                documents(391f, 422f, "optar", "Documentación adicional para personas que no hayan ejercido", right = true),
+                documents(449f, 483f, "descendiente", "Documentación adicional para personas descendientes de español", right = true),
+                documents(513f, 528f, "sefardi", "Documentación adicional para personas con la condición de sefardíes", right = true),
+                documents(396f, 432f, "legal14", "Documentación adicional para personas menores de catorce años", right = false),
+                documents(476f, 515f, "legal18", "Documentación adicional para mayores de 14 años, pero menores de", right = false),
+                documents(583f, 597f, "tutela", "Documentación adicional para personas que hayan estado en régimen", right = false),
+                Ficha.Section(copies(4, 9, Ficha.Band(4, 263f, 303f)), listOf("apellidos2"), "El interesado/a tiene dos apellidos y"),
+                Ficha.Section(copies(4, 9, Ficha.Band(4, 330f, 369f)), listOf("apellidos1"), "El interesado/a tiene un solo apellido, acredita el apellido personal de su madre"),
+                Ficha.Section(copies(4, 9, Ficha.Band(4, 392f, 408f)), listOf("apellidosDup"), "El interesado/a tiene un solo apellido, y desconoce el apellido personal de su madre"),
+                Ficha.Section(copies(4, 9, Ficha.Band(4, 447f, 461f)), listOf("apellidosUso"), "El interesado/a no puede acreditar la identidad de sus progenitores"),
+                Ficha.Section(copies(4, 9, Ficha.Band(4, 648f, 676f)), listOf("otrosDocs"), "", stated = false),
+            ),
+            quotesInText = true,
+            paperQuestions = listOf(
+                Question(doc("mayor"), "¿Quien pide la nacionalidad es mayor de edad?"),
+                Question(doc("espanol"), "Sí", MOTHER_TONGUE),
+                Question(doc("otra"), "No", MOTHER_TONGUE),
+            ),
+            papers = listOf(
+                Ficha.Paper("Certificado de nacimiento del país de origen"),
+                Ficha.Paper("Pasaporte completo en vigor, y el anterior según el plazo de residencia", "Sin el anterior, vida laboral u otro documento que acredite la residencia."),
+                Ficha.Paper("Certificado de antecedentes penales del país de origen", "", listOf(doc("mayor"))),
+                Ficha.Paper("Certificado CCSE", "", listOf(doc("mayor"))),
+                Ficha.Paper("Certificado DELE", "", listOf(doc("mayor")), listOf(doc("otra"))),
+                Ficha.Paper("Mandato o poder del representante", "", listOf("poder")),
+                Ficha.Paper("Documento que acredite la representación legal", "", listOf("legal14", "legal18")),
+                Ficha.Paper("Certificado del centro de formación, residencia o acogida", "Que acredite el grado de integración.", listOf("legal14", "legal18")),
+                Ficha.Paper("Certificación literal de nacimiento del cónyuge español", "", listOf("casadoEsp", "viudoEsp")),
+                Ficha.Paper("Certificación literal de matrimonio del Registro Civil español", "", listOf("casadoEsp", "viudoEsp")),
+                Ficha.Paper("Certificado de convivencia o empadronamiento conjunto con el cónyuge", "", listOf("casadoEsp")),
+                Ficha.Paper("Certificación de defunción del cónyuge", "", listOf("viudoEsp")),
+                Ficha.Paper("Empadronamiento conjunto o convivencia en la fecha del fallecimiento del cónyuge", "", listOf("viudoEsp")),
+                Ficha.Paper("Certificado de la Oficina de Asilo y Refugio", "", listOf("refugiado")),
+                Ficha.Paper("Certificado de nacimiento del padre o madre español", "", listOf("optar")),
+                Ficha.Paper("Tu certificado de nacimiento del Registro Civil español, o la resolución de adopción o filiación", "", listOf("optar")),
+                Ficha.Paper("Certificado de nacimiento del padre o madre inscrito en el Registro Civil español", "", listOf("descendiente")),
+                Ficha.Paper("Certificado literal de nacimiento del abuelo o abuela española", "", listOf("descendiente")),
+                Ficha.Paper("Acreditación de la condición de sefardí", "", listOf("sefardi")),
+                Ficha.Paper("Auto del Tribunal que designa a quien ejerce la tutela, guarda o acogimiento", "", listOf("tutela")),
+            ),
+            tips = listOf("Lista tomada del apartado 7 del propio impreso."),
         ),
         Ficha(
             hash = "b690598b328909bd8352e6e4fcb29df24779e3062d3c8d645b5376e909911550",
@@ -361,6 +645,7 @@ object Fichas {
     fun apply(schema: FormSchema, printed: List<Printed> = emptyList()): FormSchema {
         val ficha = find(schema.pdfHash) ?: all.firstNotNullOfOrNull { it.locate(printed) } ?: return schema
         val marked = schema.copy(fields = schema.fields.map { f -> if (ficha.office.any { f.box in it }) f.copy(office = true) else f })
-        return marked.copy(guide = ficha.guideFor(marked.visible))
+        val guided = marked.copy(guide = ficha.guideFor(marked.visible))
+        return if (ficha.papers.isEmpty()) guided else guided.copy(profile = ficha.profileFor(schema.profile), docRules = ficha.docRules())
     }
 }

@@ -78,4 +78,12 @@ class SignSpotsTest {
         assertEquals("Texto90", SignSpots.boxUnder(label, listOf(date, sign))?.id)
         assertNull(SignSpots.boxUnder(label, listOf(date, sign.copy(box = sign.box.copy(y = 420f)))))
     }
+
+    @Test fun `bajo Firmas hay un recuadro por firmante`() {
+        val label = Box(0, 72f, 722f, 30f, 8f)
+        val legal = FormField(id = "r", box = Box(0, 221f, 732f, 170f, 39f), type = FieldType.MULTILINE, source = FieldSource.ACROFORM)
+        val date = FormField(id = "f", box = Box(0, 128f, 699f, 400f, 17f), source = FieldSource.ACROFORM)
+        assertEquals(listOf("r"), SignSpots.boxesUnder(label, listOf(date, legal)).map { it.id })
+        assertTrue(SignSpots.isOther("Representante legal si procede"))
+    }
 }

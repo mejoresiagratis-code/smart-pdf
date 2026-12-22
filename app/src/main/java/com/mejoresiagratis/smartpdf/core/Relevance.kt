@@ -50,9 +50,12 @@ data class FormGuide(
     }
 }
 
-/** El documento [doc] solo hay que aportarlo si alguna de las preguntas [anyOf] es «sí». */
+/**
+ * El documento [doc] solo hay que aportarlo si alguna de las preguntas [anyOf] es «sí» y, cuando hay
+ * [andAnyOf], también alguna de esas.
+ */
 @Serializable
-data class DocRule(val doc: String, val anyOf: List<String>)
+data class DocRule(val doc: String, val anyOf: List<String>, val andAnyOf: List<String> = emptyList())
 
 /** Qué documentación depende de las respuestas. Solo vale para las preguntas con las que se hizo. */
 @Serializable
@@ -175,13 +178,25 @@ object Relevance {
     /** Si hay que aportar un documento según las respuestas. Con una sola respuesta en el aire, se sigue pidiendo. */
     fun docNeed(doc: String, docRules: DocRules?, guide: FormGuide?, answers: Map<String, Answer>): Need {
         if (docRules == null || guide == null || docRules.questions != guide.questions) return Need.NORMAL
-        val ids = docRules.rules.filter { it.doc == doc }.flatMap { it.anyOf }
         val known = (guide.questions + docRules.extra).map { it.id }.toSet()
-        return when {
-            ids.isEmpty() -> Need.NORMAL
+        fun need(ids: List<String>): Need = when {
             ids.any { it in known && answers[it] == Answer.YES } -> Need.NEEDED
             ids.all { it in known && answers[it] == Answer.NO } -> Need.NOT_NEEDED
             else -> Need.DOUBT
+        }
+        val needs = docRules.rules.filter { it.doc == doc }.map { r ->
+            val both = listOf(r.anyOf, r.andAnyOf).filter { it.isNotEmpty() }.map(::need)
+            when {
+                Need.NOT_NEEDED in both -> Need.NOT_NEEDED
+                Need.DOUBT in both -> Need.DOUBT
+                else -> Need.NEEDED
+            }
+        }
+        return when {
+            needs.isEmpty() -> Need.NORMAL
+            Need.NEEDED in needs -> Need.NEEDED
+            Need.DOUBT in needs -> Need.DOUBT
+            else -> Need.NOT_NEEDED
         }
     }
 

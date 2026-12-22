@@ -55,6 +55,13 @@ object SignSpots {
             b.y - label.bottom in -6f..12f && b.x < label.right && b.right > label.x
     }.minByOrNull { abs(it.box.y - label.bottom) }
 
+    /** Los recuadros en fila bajo un «Firmas:», uno por firmante. */
+    fun boxesUnder(label: Box, fields: List<FormField>): List<FormField> = fields.filter { f ->
+        val b = f.box
+        f.source == FieldSource.ACROFORM && (f.type == FieldType.TEXT || f.type == FieldType.MULTILINE) &&
+            b.page == label.page && b.h in 30f..130f && b.w in 80f..320f && b.y - label.bottom in -6f..20f
+    }
+
     /**
      * El mejor hueco libre para la etiqueta [label]: debajo o a su derecha, y encima si es un «Fdo.:»,
      * que se escribe bajo la firma. [taken] es lo que ya hay en la página y [frames], los recuadros
