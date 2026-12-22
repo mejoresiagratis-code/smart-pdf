@@ -1,0 +1,68 @@
+<!doctype html><html><head><meta charset=utf-8><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased}
+.bg{position:absolute;inset:0;background:radial-gradient(1200px 900px at 20% 0%,#0E6E75,#0B5D63 45%,#063E42)}
+.spk{position:absolute;width:var(--s);height:var(--s);background:var(--c,#F2A33A);clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%)}
+.phone{position:absolute;background:#0f1214;border-radius:64px;padding:16px;box-shadow:0 40px 90px rgba(0,0,0,.45),inset 0 0 0 3px #2a3034}
+.screen{width:412px;height:740px;background:#F4F6F7;border-radius:22px;overflow:hidden;position:relative;transform-origin:0 0;color:#14161A;font-size:14px;display:flex;flex-direction:column}
+.sb{height:30px;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:13px;font-weight:600;flex:none}
+.sb i{font-style:normal;letter-spacing:2px}
+.ab{display:flex;align-items:center;gap:10px;padding:6px 16px 10px;flex:none}
+.ab .t{font-weight:700;font-size:17px;flex:1}.ab .pg{font-size:12px;color:#5A6168;background:#E6EAEC;border-radius:10px;padding:3px 9px}
+.ab .bk{width:28px;height:28px;border-radius:50%;background:#E6EAEC;display:grid;place-items:center;font-weight:700;color:#0B5D63}
+.page{background:#fff;margin:0 14px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.12);padding:18px 18px;position:relative;flex:1;overflow:hidden}
+.h1{height:10px;width:55%;background:#14161A;border-radius:3px;margin-bottom:6px;opacity:.85}
+.ln{height:6px;background:#DDE2E5;border-radius:3px;margin:7px 0}
+.lab{font-size:10px;color:#5A6168;margin:10px 0 3px;font-weight:500}
+.f{height:24px;border-radius:5px;border:2px solid #0B5D63;background:#E3F2F2;color:#0B5D63;font-weight:700;font-size:11.5px;display:flex;align-items:center;padding:0 7px;white-space:nowrap;overflow:hidden;position:relative}
+.f.w{border-color:#C46A00;background:#FFF1E0;color:#A85700}.f.r{border-color:#B3261E;background:#FDE8E6;color:#B3261E}
+.f.e{border-style:dashed;background:transparent;color:#0B5D63;font-weight:500;overflow:visible;padding-left:16px}
+.f.sel{box-shadow:0 0 0 4px rgba(242,163,58,.55)}
+.two{display:grid;grid-template-columns:1.4fr 1fr;gap:8px}
+.num{position:absolute;left:-9px;top:-9px;width:20px;height:20px;border-radius:50%;background:#F2A33A;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.sheet{background:#fff;border-radius:22px 22px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.12);padding:10px 16px 14px;margin-top:-26px;position:relative;flex:none}
+.grab{width:40px;height:5px;background:#CDD3D7;border-radius:3px;margin:0 auto 10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.chip{font-size:12px;font-weight:600;padding:4px 10px;border-radius:12px;background:#E3F2F2;color:#0B5D63}
+.chip.w{background:#FFF1E0;color:#A85700}.chip.r{background:#FDE8E6;color:#B3261E}.chip.n{background:#EEF1F3;color:#5A6168}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #EEF1F3;font-size:13.5px}
+.row b{font-weight:600;flex:1}.row span{color:#5A6168;font-size:12.5px}
+.btn{background:#0B5D63;color:#fff;font-weight:700;text-align:center;border-radius:14px;padding:13px;font-size:15px;margin-top:10px}
+.btn.g{background:#E3F2F2;color:#0B5D63}
+.doc{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #EEF1F3}
+.th{width:40px;height:30px;border-radius:5px;background:#E3F2F2;border:2px solid #0B5D63;flex:none;position:relative}
+.th.pdf{height:40px;width:31px}
+.doc b{display:block;font-size:14px}.doc small{color:#5A6168;font-size:12px}
+.doc .ok{margin-left:auto;font-size:12px;font-weight:700;color:#1D7A46;background:#E4F4EA;border-radius:10px;padding:3px 9px}
+.doc .ld{margin-left:auto;font-size:12px;font-weight:700;color:#A85700}
+.bar{height:5px;border-radius:3px;background:#EEF1F3;overflow:hidden;margin-top:5px;width:150px}.bar i{display:block;height:100%;width:62%;background:#F2A33A}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;background:#14161A;color:#fff;font-weight:600;border-radius:14px;padding:10px 16px;white-space:nowrap;font-size:13px;display:flex;gap:8px;align-items:center}
+.sig{height:44px;border:2px dashed #F2A33A;border-radius:6px;background:rgba(242,163,58,.08);color:#A85700;font-weight:700;font-size:11px;display:grid;place-items:center}
+.sig.done{border:2px solid #0B5D63;background:#fff}
+.card{background:#fff;border-radius:16px;padding:12px;border:2px solid #EEF1F3;margin-top:8px}
+.card.on{border-color:#0B5D63;background:#F3FAFA}
+.card .v{font-weight:700;font-size:15px;margin:3px 0}
+.src{font-size:11.5px;color:#5A6168}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid #9AA3A8;flex:none}.radio.on{border:6px solid #0B5D63}
+
+.tx{position:absolute;left:64px;top:0;bottom:0;width:560px;display:flex;flex-direction:column;justify-content:center;color:#fff}
+.tx h1{font-family:"Inter Display",Inter;font-size:58px;line-height:1.05;font-weight:800;letter-spacing:-1px}
+.tx p{font-size:24px;color:#CFE8E9;margin-top:16px;line-height:1.3}
+.brand{display:flex;align-items:center;gap:14px;margin-bottom:26px;font-weight:800;font-size:30px}
+.brand svg{width:64px;height:64px}
+</style></head><body style="width:1024px;height:500px;position:relative;overflow:hidden">
+<div class="bg"></div>
+<span class="spk" style="--s:34px;left:560px;top:52px"></span><span class="spk" style="--s:22px;left:600px;top:410px;--c:#5FC3C9"></span>
+<div class="tx"><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" ><defs><linearGradient id="g" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0E6E75"/><stop offset="1" stop-color="#084A4F"/></linearGradient><clipPath id="m"><rect x="0" y="0" width="108" height="108" rx="30"/></clipPath></defs><g clip-path="url(#m)"><rect width="108" height="108" fill="url(#g)"/><g transform="translate(54 54) scale(1.12) translate(-54 -54)"><path d="M41,29H59L69,39V75A4,4 0 0 1 65,79H41A4,4 0 0 1 37,75V33A4,4 0 0 1 41,29Z" fill="#FFFFFF"/><path d="M59,29V36.5A2.5,2.5 0 0 0 61.5,39H69Z" fill="#BFE0E1"/><path d="M42,42H51" fill="none" stroke="#BFE0E1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M43.8,45H62.2A1.8,1.8 0 0 1 64,46.8V48.4A1.8,1.8 0 0 1 62.2,50.2H43.8A1.8,1.8 0 0 1 42,48.4V46.8A1.8,1.8 0 0 1 43.8,45Z" fill="#0B5D63"/><path d="M42,56H49" fill="none" stroke="#BFE0E1" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M43.8,59H62.2A1.8,1.8 0 0 1 64,60.8V62.4A1.8,1.8 0 0 1 62.2,64.2H43.8A1.8,1.8 0 0 1 42,62.4V60.8A1.8,1.8 0 0 1 43.8,59Z" fill="#BFE0E1"/><path d="M42.5,73.5c1.6,-4.5 3.6,-5 3.8,-1.6c0.2,2.6 1.8,2.6 3.2,-0.6c1,-2.2 2.6,-2 2.6,0.4" fill="none" stroke="#0B5D63" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M59,70A9,9 0 1 0 77,70A9,9 0 1 0 59,70Z" fill="#F2A33A"/><path d="M68,64.4L69.19,68.81L73.6,70L69.19,71.19L68,75.6L66.81,71.19L62.4,70L66.81,68.81L68,64.4Z" fill="#FFFFFF"/><path d="M31.5,33.8L32.39,37.11L35.7,38L32.39,38.89L31.5,42.2L30.61,38.89L27.3,38L30.61,37.11L31.5,33.8Z" fill="#F2A33A"/><path d="M76.5,30.9L77.05,32.95L79.1,33.5L77.05,34.05L76.5,36.1L75.95,34.05L73.9,33.5L75.95,32.95L76.5,30.9Z" fill="#FFFFFF" opacity="0.85"/></g></g></svg>SmartPDF</div><h1>Rellena y firma cualquier PDF con IA</h1><p>Tus datos salen solos del DNI y del banco</p></div>
+<div class="phone" style="left:680px;top:46px;width:341.36px;height:597.2px;padding:10px;border-radius:40px;transform:rotate(6deg)"><div class="screen" style="transform:scale(.78)"><div class="sb"><span>9:41</span><i>▴ ▮</i></div><div class="ab"><div class=bk>‹</div><div class="t">Solicitud.pdf</div><div class=pg>pág. 1/4</div></div><div class="page"><div class="h1"></div><div class="ln" style="width:80%"></div><div class="ln" style="width:65%"></div>
+<div class="lab">Nombre y apellidos</div><div class="f">MARÍA LÓPEZ RUIZ</div>
+<div class="two"><div><div class="lab">DNI / NIE</div><div class="f">12345678Z</div></div><div><div class="lab">Fecha de nacimiento</div><div class="f">03/05/1985</div></div></div>
+<div class="lab">Domicilio</div><div class="f w">2 opciones · revisar</div>
+<div class="two"><div><div class="lab">Localidad</div><div class="f">Madrid</div></div><div><div class="lab">C.P.</div><div class="f">28013</div></div></div>
+<div class="lab">IBAN</div><div class="f r">Falta · añade un documento</div>
+<div class="ln" style="width:90%;margin-top:14px"></div><div class="ln" style="width:75%"></div></div><div class="sheet"><div class="grab"></div>
+<div class="chips"><span class="chip">18 listos</span><span class="chip w">2 revisar</span><span class="chip r">1 vacío</span></div>
+<div class="row"><b>Domicilio</b><span class="chip w">DNI ≠ recibo</span></div>
+<div class="row"><b>IBAN</b><span class="chip">+ documento</span></div>
+<div class="btn">Siguiente pendiente</div></div></div></div>
+</body></html>

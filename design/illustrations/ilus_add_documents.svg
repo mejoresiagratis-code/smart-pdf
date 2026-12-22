@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 180" width="480" height="360">
+<path d="M120,22c38,0 78,18 84,58c6,42 -26,78 -80,78c-50,0 -92,-22 -92,-66c0,-40 40,-70 88,-70Z" fill="#E3F2F2"/>
+<path d="M33,40A5,5 0 1 0 43,40A5,5 0 1 0 33,40Z" fill="#BFE0E1"/>
+<path d="M202,138A4,4 0 1 0 210,138A4,4 0 1 0 202,138Z" fill="#BFE0E1"/>
+<path d="M108,38H184A10,10 0 0 1 194,48V90A10,10 0 0 1 184,100H108A10,10 0 0 1 98,90V48A10,10 0 0 1 108,38Z" fill="#0B5D63"/>
+<path d="M98,52H194A0,0 0 0 1 194,52V62A0,0 0 0 1 194,62H98A0,0 0 0 1 98,62V52A0,0 0 0 1 98,52Z" fill="#084A4F"/>
+<path d="M113,76H137A3,3 0 0 1 140,79V79A3,3 0 0 1 137,82H113A3,3 0 0 1 110,79V79A3,3 0 0 1 113,76Z" fill="#5FC3C9"/>
+<path d="M149,76H163A3,3 0 0 1 166,79V79A3,3 0 0 1 163,82H149A3,3 0 0 1 146,79V79A3,3 0 0 1 149,76Z" fill="#5FC3C9"/>
+<path d="M64,77H148A10,10 0 0 1 158,87V133A10,10 0 0 1 148,143H64A10,10 0 0 1 54,133V87A10,10 0 0 1 64,77Z" fill="#0B5D63" opacity="0.12"/>
+<path d="M60,72H144A10,10 0 0 1 154,82V128A10,10 0 0 1 144,138H60A10,10 0 0 1 50,128V82A10,10 0 0 1 60,72Z" fill="#FFFFFF" stroke="#0B5D63" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M66,84H82A6,6 0 0 1 88,90V114A6,6 0 0 1 82,120H66A6,6 0 0 1 60,114V90A6,6 0 0 1 66,84Z" fill="#BFE0E1"/>
+<path d="M68,97A6,6 0 1 0 80,97A6,6 0 1 0 68,97Z" fill="#0B5D63"/>
+<path d="M64,118c0,-8 4,-12 10,-12s10,4 10,12Z" fill="#0B5D63"/>
+<path d="M98,90H140" fill="none" stroke="#C9D3D6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M98,102H130" fill="none" stroke="#C9D3D6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M98,114H136" fill="none" stroke="#C9D3D6" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M60,128H110" fill="none" stroke="#BFE0E1" stroke-width="3" stroke-linecap="butt" stroke-linejoin="round"/>
+<path d="M167,128A17,17 0 1 0 201,128A17,17 0 1 0 167,128Z" fill="#F2A33A"/>
+<path d="M184,118L186.12,125.88L194,128L186.12,130.12L184,138L181.88,130.12L174,128L181.88,125.88L184,118Z" fill="#FFFFFF"/>
+<path d="M52,40L53.7,46.3L60,48L53.7,49.7L52,56L50.3,49.7L44,48L50.3,46.3L52,40Z" fill="#F2A33A"/>
+</svg>

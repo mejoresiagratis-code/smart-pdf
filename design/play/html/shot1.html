@@ -1,0 +1,66 @@
+<!doctype html><html><head><meta charset=utf-8><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased}
+.bg{position:absolute;inset:0;background:radial-gradient(1200px 900px at 20% 0%,#0E6E75,#0B5D63 45%,#063E42)}
+.spk{position:absolute;width:var(--s);height:var(--s);background:var(--c,#F2A33A);clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%)}
+.phone{position:absolute;background:#0f1214;border-radius:64px;padding:16px;box-shadow:0 40px 90px rgba(0,0,0,.45),inset 0 0 0 3px #2a3034}
+.screen{width:412px;height:740px;background:#F4F6F7;border-radius:22px;overflow:hidden;position:relative;transform-origin:0 0;color:#14161A;font-size:14px;display:flex;flex-direction:column}
+.sb{height:30px;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:13px;font-weight:600;flex:none}
+.sb i{font-style:normal;letter-spacing:2px}
+.ab{display:flex;align-items:center;gap:10px;padding:6px 16px 10px;flex:none}
+.ab .t{font-weight:700;font-size:17px;flex:1}.ab .pg{font-size:12px;color:#5A6168;background:#E6EAEC;border-radius:10px;padding:3px 9px}
+.ab .bk{width:28px;height:28px;border-radius:50%;background:#E6EAEC;display:grid;place-items:center;font-weight:700;color:#0B5D63}
+.page{background:#fff;margin:0 14px;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.12);padding:18px 18px;position:relative;flex:1;overflow:hidden}
+.h1{height:10px;width:55%;background:#14161A;border-radius:3px;margin-bottom:6px;opacity:.85}
+.ln{height:6px;background:#DDE2E5;border-radius:3px;margin:7px 0}
+.lab{font-size:10px;color:#5A6168;margin:10px 0 3px;font-weight:500}
+.f{height:24px;border-radius:5px;border:2px solid #0B5D63;background:#E3F2F2;color:#0B5D63;font-weight:700;font-size:11.5px;display:flex;align-items:center;padding:0 7px;white-space:nowrap;overflow:hidden;position:relative}
+.f.w{border-color:#C46A00;background:#FFF1E0;color:#A85700}.f.r{border-color:#B3261E;background:#FDE8E6;color:#B3261E}
+.f.e{border-style:dashed;background:transparent;color:#0B5D63;font-weight:500;overflow:visible;padding-left:16px}
+.f.sel{box-shadow:0 0 0 4px rgba(242,163,58,.55)}
+.two{display:grid;grid-template-columns:1.4fr 1fr;gap:8px}
+.num{position:absolute;left:-9px;top:-9px;width:20px;height:20px;border-radius:50%;background:#F2A33A;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.sheet{background:#fff;border-radius:22px 22px 0 0;box-shadow:0 -6px 20px rgba(0,0,0,.12);padding:10px 16px 14px;margin-top:-26px;position:relative;flex:none}
+.grab{width:40px;height:5px;background:#CDD3D7;border-radius:3px;margin:0 auto 10px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.chip{font-size:12px;font-weight:600;padding:4px 10px;border-radius:12px;background:#E3F2F2;color:#0B5D63}
+.chip.w{background:#FFF1E0;color:#A85700}.chip.r{background:#FDE8E6;color:#B3261E}.chip.n{background:#EEF1F3;color:#5A6168}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #EEF1F3;font-size:13.5px}
+.row b{font-weight:600;flex:1}.row span{color:#5A6168;font-size:12.5px}
+.btn{background:#0B5D63;color:#fff;font-weight:700;text-align:center;border-radius:14px;padding:13px;font-size:15px;margin-top:10px}
+.btn.g{background:#E3F2F2;color:#0B5D63}
+.doc{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid #EEF1F3}
+.th{width:40px;height:30px;border-radius:5px;background:#E3F2F2;border:2px solid #0B5D63;flex:none;position:relative}
+.th.pdf{height:40px;width:31px}
+.doc b{display:block;font-size:14px}.doc small{color:#5A6168;font-size:12px}
+.doc .ok{margin-left:auto;font-size:12px;font-weight:700;color:#1D7A46;background:#E4F4EA;border-radius:10px;padding:3px 9px}
+.doc .ld{margin-left:auto;font-size:12px;font-weight:700;color:#A85700}
+.bar{height:5px;border-radius:3px;background:#EEF1F3;overflow:hidden;margin-top:5px;width:150px}.bar i{display:block;height:100%;width:62%;background:#F2A33A}
+.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;background:#14161A;color:#fff;font-weight:600;border-radius:14px;padding:10px 16px;white-space:nowrap;font-size:13px;display:flex;gap:8px;align-items:center}
+.sig{height:44px;border:2px dashed #F2A33A;border-radius:6px;background:rgba(242,163,58,.08);color:#A85700;font-weight:700;font-size:11px;display:grid;place-items:center}
+.sig.done{border:2px solid #0B5D63;background:#fff}
+.card{background:#fff;border-radius:16px;padding:12px;border:2px solid #EEF1F3;margin-top:8px}
+.card.on{border-color:#0B5D63;background:#F3FAFA}
+.card .v{font-weight:700;font-size:15px;margin:3px 0}
+.src{font-size:11.5px;color:#5A6168}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid #9AA3A8;flex:none}.radio.on{border:6px solid #0B5D63}
+
+.cap{position:absolute;left:80px;right:80px;top:110px;color:#fff;text-align:center}
+.cap h1{font-family:"Inter Display",Inter;font-size:84px;line-height:1.04;font-weight:800;letter-spacing:-1.5px}
+.cap p{font-size:38px;color:#CFE8E9;margin-top:22px;line-height:1.25}
+</style></head><body style="width:1080px;height:1920px;position:relative;overflow:hidden">
+<div class="bg"></div>
+<span class="spk" style="--s:46px;left:40px;top:36px"></span><span class="spk" style="--s:28px;right:40px;top:470px;--c:#5FC3C9"></span>
+<div class="cap"><h1>Rellena cualquier PDF con IA</h1><p>Sin plantillas: sirve el formulario que tú subas</p></div>
+<div class="phone" style="left:163.5px;top:520px;width:753.0px;height:1327.0px"><div class="screen" style="transform:scale(1.75)"><div class="sb"><span>9:41</span><i>▴ ▮</i></div><div class="ab"><div class=bk>‹</div><div class="t">Solicitud.pdf</div><div class=pg>pág. 1/4</div></div><div class="page"><div class="h1"></div><div class="ln" style="width:80%"></div><div class="ln" style="width:65%"></div>
+<div class="lab">Nombre y apellidos</div><div class="f">MARÍA LÓPEZ RUIZ</div>
+<div class="two"><div><div class="lab">DNI / NIE</div><div class="f">12345678Z</div></div><div><div class="lab">Fecha de nacimiento</div><div class="f">03/05/1985</div></div></div>
+<div class="lab">Domicilio</div><div class="f w">2 opciones · revisar</div>
+<div class="two"><div><div class="lab">Localidad</div><div class="f">Madrid</div></div><div><div class="lab">C.P.</div><div class="f">28013</div></div></div>
+<div class="lab">IBAN</div><div class="f r">Falta · añade un documento</div>
+<div class="ln" style="width:90%;margin-top:14px"></div><div class="ln" style="width:75%"></div></div><div class="sheet"><div class="grab"></div>
+<div class="chips"><span class="chip">18 listos</span><span class="chip w">2 revisar</span><span class="chip r">1 vacío</span></div>
+<div class="row"><b>Domicilio</b><span class="chip w">DNI ≠ recibo</span></div>
+<div class="row"><b>IBAN</b><span class="chip">+ documento</span></div>
+<div class="btn">Siguiente pendiente</div></div></div></div>
+</body></html>
