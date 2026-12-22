@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Base64
 import androidx.core.graphics.createBitmap
 import androidx.exifinterface.media.ExifInterface
+import com.mejoresiagratis.smartpdf.core.DocKind
 import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.Match
@@ -36,7 +37,7 @@ class DocExtractor(private val proxy: ClaudeProxy) {
         val out = proxy.call(
             task = "extract_doc",
             system = systemFor(fields),
-            content = blocks + Block.Text("Documento: «${doc.name}». Devuelve todas las coincidencias con los campos."),
+            content = blocks + Block.Text("Documento: «${doc.name}».${declared(doc)} Devuelve todas las coincidencias con los campos."),
             schema = SCHEMA,
         )
         val ids = fields.map { it.id }.toSet()
@@ -50,6 +51,16 @@ class DocExtractor(private val proxy: ClaudeProxy) {
     }
 
     // ------------------------------------------------------------------------------------
+
+    /** Lo que la persona dijo al subirlo. Es una pista: la IA debe decir lo que ve de verdad. */
+    private fun declared(doc: SourceDoc): String {
+        val kind = doc.kind?.takeIf { it != DocKind.OTHER }?.label
+        val need = doc.forNeed.takeIf { it.isNotBlank() }
+        return buildString {
+            if (kind != null) append(" Quien lo sube dice que es: $kind; si ves que es otro, dilo en doc_type.")
+            if (need != null) append(" Lo aporta como «$need»: usa sus datos solo en los campos de esa persona o concepto.")
+        }
+    }
 
     private fun systemFor(fields: List<FormField>): String = buildString {
         append(SYSTEM)

@@ -110,6 +110,8 @@ data class FormSchema(
     val isAcroForm: Boolean,
     /** Ya ha pasado por el etiquetado con IA. */
     val labeled: Boolean = false,
+    /** Se guardó con cambios de la persona sin que la IA lo haya leído: puede pedirse más tarde. */
+    val withoutAi: Boolean = false,
     /** Qué es el documento y qué documentación pide. null = aún no se ha analizado. */
     val profile: DocProfile? = null,
     /** Huecos de firma que propone la IA al ver las páginas. */
@@ -122,7 +124,11 @@ data class FormSchema(
 // Documentos aportados y valores
 // ------------------------------------------------------------------------------------------
 
-enum class DocStatus { QUEUED, READING, DONE, ERROR }
+enum class DocStatus {
+    QUEUED, READING, DONE, ERROR,
+    /** Guardado para consultarlo: sin IA nadie lo lee. */
+    KEPT,
+}
 
 @Serializable
 data class SourceDoc(
@@ -136,6 +142,12 @@ data class SourceDoc(
     val docType: String = "",
     val found: Int = 0,
     val error: String? = null,
+    /** Qué documento dijo la persona que es. null en los trámites de versiones anteriores. */
+    val kind: DocKind? = null,
+    /** Papel de la lista «qué necesitas» para el que se añadió; vacío si no fue para uno concreto. */
+    val forNeed: String = "",
+    /** La IA ve un documento de otro tipo que el elegido. */
+    val kindWarning: String? = null,
 )
 
 /** Una aparición de un dato en un documento. */
@@ -224,6 +236,8 @@ data class Session(
     val pdfPath: String,
     val schema: FormSchema,
     val docs: List<SourceDoc> = emptyList(),
+    /** Con qué se identifica quien rellena (DNI, NIE o CIF): filtra la documentación que se pide. */
+    val idKind: DocKind? = null,
     val values: Map<String, FieldValue> = emptyMap(),
     val spots: List<SignSpot> = emptyList(),
     val placements: List<Placement> = emptyList(),

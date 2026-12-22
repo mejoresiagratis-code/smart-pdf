@@ -9,6 +9,8 @@ import com.mejoresiagratis.smartpdf.SmartPdfApp
 import com.mejoresiagratis.smartpdf.ai.FieldLabeler
 import com.mejoresiagratis.smartpdf.core.Box
 import com.mejoresiagratis.smartpdf.core.Candidate
+import com.mejoresiagratis.smartpdf.core.DocKind
+import com.mejoresiagratis.smartpdf.core.DocKinds
 import com.mejoresiagratis.smartpdf.core.DocStatus
 import com.mejoresiagratis.smartpdf.core.FieldSource
 import com.mejoresiagratis.smartpdf.core.FieldType
@@ -24,6 +26,7 @@ import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.ValueStatus
+import com.mejoresiagratis.smartpdf.data.AiMode
 import com.mejoresiagratis.smartpdf.sign.SignatureData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -63,7 +66,21 @@ data class UiState(
     val guide: Guide? = null,
     /** Hay algo esperando a que la persona acepte el aviso de la IA. */
     val askConsent: Boolean = false,
+    /** Si la IA se está usando o no, para enseñarlo siempre. */
+    val ai: AiStatus = AiStatus.OFF,
+    /** Primera entrada: hay que elegir con IA o sin IA antes de seguir. */
+    val needsSetup: Boolean = false,
 )
+
+enum class AiStatus {
+    /** La persona eligió trabajar sin IA. */
+    OFF,
+    /** Quiere usarla, pero no hay clave ni servidor. */
+    NO_KEY,
+    ON,
+    /** Está activada, pero la última llamada falló. */
+    FAILING,
+}
 
 enum class Guide { WELCOME, HELP }
 
@@ -86,6 +103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val lock = Mutex()
 
     init {
+        refreshAi()
         if (!settings.onboardingSeen) _state.update { it.copy(guide = Guide.WELCOME) }
         refreshSessions()
         loadSignatures()
@@ -97,6 +115,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(sessions = list) }
         }
     }
+
+    // ------------------------------------------------------------------------------------
+    // Con IA o sin IA
+    // ------------------------------------------------------------------------------------
+
+    /** Relee el estado de la IA después de tocar los ajustes. */
+    fun refreshAi() {
+        val status = when {
+            settings.aiMode != AiMode.AI -> AiStatus.OFF
+            settings.aiConfigured -> AiStatus.ON
+            else -> AiStatus.NO_KEY
+        }
+        _state.update { it.copy(ai = status, needsSetup = settings.aiMode == AiMode.UNSET) }
+    }
+
+    /** Resultado de la última llamada: si falla, el indicador deja de decir que todo va bien. */
+    private fun aiWorked(ok: Boolean) {
+        if (settings.aiOn) _state.update { it.copy(ai = if (ok) AiStatus.ON else AiStatus.FAILING) }
+    }
+
+    /** PDF que llegó de otra app antes de elegir con IA o sin IA. */
+    private var afterSetup: Uri? = null
+
+    /** [unchecked]: sigue con una clave que no se pudo comprobar; el indicador lo dice. */
+    fun finishSetup(mode: AiMode, unchecked: Boolean = false) {
+        settings.aiMode = mode
+        refreshAi()
+        if (unchecked) aiWorked(false)
+        val uri = afterSetup ?: return
+        afterSetup = null
+        openExternal(uri)
+    }
+
+    /** Falta que acepte el aviso antes de enviar nada. Sin IA no se envía nada, así que no hace falta. */
+    val needsConsent: Boolean get() = settings.aiOn && !settings.consentAccepted
 
     fun openHelp() = _state.update { it.copy(guide = Guide.HELP) }
     fun closeGuide() {
@@ -121,7 +174,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Nada sale hacia la IA sin haber aceptado antes el aviso del proveedor elegido. */
     private fun withConsent(action: () -> Unit) {
-        if (settings.consentAccepted) return action()
+        if (!needsConsent) return action()
         afterConsent = action
         _state.update { it.copy(askConsent = true) }
     }
@@ -137,7 +190,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** PDF que llega desde otra app («Abrir con» o «Compartir»). */
-    fun openExternal(uri: Uri) = withConsent { openPdf(uri) }
+    fun openExternal(uri: Uri) {
+        if (settings.aiMode == AiMode.UNSET) afterSetup = uri
+        else withConsent { openPdf(uri) }
+    }
 
     fun openPdf(uri: Uri) {
         viewModelScope.launch {
@@ -156,14 +212,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var failedPages = emptySet<Int>()
                 val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(schema.pdfHash) }
                 val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
+                val useAi = settings.aiOn
                 if (cached != null && cached.labeled) {
                     schema = cached
-                    if (schema.profile == null) {
+                    // Si se rellenó sin IA, no se vuelve a leer sola: el lienzo ofrece hacerlo.
+                    if (schema.profile == null && useAi && !schema.withoutAi) {
                         _state.update { it.copy(busy = "$aiName está viendo qué documento es…") }
                         schema = schema.copy(profile = runCatching { c.profiler.profile(file, context) }.getOrNull())
                         if (schema.profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                     }
-                } else {
+                } else if (useAi) {
                     val needsLabels = schema.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty()
                     _state.update { it.copy(busy = "$aiName está leyendo el documento…") }
                     // Qué documento es y qué hay que aportar, a la vez que se etiquetan los campos.
@@ -174,7 +232,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             c.labeler.label(file, base, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
                                 _state.update { s -> s.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                             }
-                        }.getOrElse { e ->
+                        }.onSuccess { aiWorked(it.failedPages.isEmpty()) }.getOrElse { e ->
+                            aiWorked(false)
                             say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
                             FieldLabeler.Result(base, emptySet())
                         }
@@ -198,6 +257,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null, undoSteps = 0) }
                 when {
                     failedPages.isNotEmpty() -> say(failedPagesText(failedPages))
+                    !useAi && analysis.pagesWithoutText.isNotEmpty() -> say(scannedText(analysis.pagesWithoutText))
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
                     schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
                 }
@@ -226,7 +286,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Vuelve a pedir a Claude el significado de los campos (p. ej. tras configurar el proxy). */
-    fun relabel() = withConsent { doRelabel() }
+    fun relabel() {
+        if (settings.aiOn) withConsent { doRelabel() }
+    }
 
     private fun doRelabel() {
         val s = _state.value.session ?: return
@@ -240,6 +302,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val result = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
                     _state.update { st -> st.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                 }
+                aiWorked(result.failedPages.isEmpty())
                 val profile = s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull()
                 val failed = result.failedPages
                 // Las páginas que fallan esta vez conservan lo que ya se sabía de ellas.
@@ -259,11 +322,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             } catch (e: Exception) {
+                aiWorked(false)
                 say("No se pudo etiquetar: ${e.message}")
             } finally {
                 _state.update { it.copy(busy = null) }
             }
         }
+    }
+
+    private fun scannedText(pages: List<Int>): String {
+        val list = pages.sorted().joinToString(", ") { "${it + 1}" }
+        return (if (pages.size == 1) "La página $list es una imagen escaneada" else "Las páginas $list son imágenes escaneadas") +
+            ". Sin IA no se detectan sus huecos: mantén pulsado donde quieras escribir."
     }
 
     private fun failedPagesText(pages: Set<Int>): String {
@@ -327,7 +397,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun rememberSchema() {
         val schema = _state.value.session?.schema ?: return
-        viewModelScope.launch(Dispatchers.IO) { runCatching { c.storage.saveSchema(schema.copy(labeled = true)) } }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { c.storage.saveSchema(schema.copy(labeled = true, withoutAi = schema.withoutAi || !schema.labeled)) } }
     }
 
     // ------------------------------------------------------------------------------------
@@ -352,9 +422,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Documentos aportados
     // ------------------------------------------------------------------------------------
 
-    fun addDocs(uris: List<Uri>) {
+    /** Con qué se identifica quien rellena. Volver a tocar el elegido lo quita. */
+    fun setIdKind(kind: DocKind?) = mutate { it.copy(idKind = kind) }
+
+    /** Corrige el tipo de un documento ya añadido. */
+    fun setDocKind(id: String, kind: DocKind) = mutate { s ->
+        s.copy(docs = s.docs.map { if (it.id == id) it.copy(kind = kind, kindWarning = DocKinds.mismatch(kind, it.docType)) else it })
+    }
+
+    /** Añade documentos del tipo que dijo la persona. Con IA se leen; sin IA solo se guardan para consultarlos. */
+    fun addDocs(uris: List<Uri>, kind: DocKind, forNeed: String = "") {
         val s = _state.value.session ?: return
         if (uris.isEmpty()) return
+        val useAi = settings.aiOn
         viewModelScope.launch {
             val added = withContext(Dispatchers.IO) {
                 uris.mapNotNull { uri ->
@@ -365,18 +445,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             name = name,
                             path = file.absolutePath,
                             mime = c.storage.mimeOf(uri, name),
+                            status = if (useAi) DocStatus.QUEUED else DocStatus.KEPT,
+                            kind = kind,
+                            forNeed = forNeed,
                         )
                     }.getOrNull()
                 }
             }
             if (added.size < uris.size) say("Algún fichero no se pudo copiar")
             mutate { it.copy(docs = it.docs + added) }
+            if (!useAi) return@launch
             val sem = Semaphore(3)
             added.forEach { d -> launch { sem.withPermit { extract(d.id) } } }
         }
     }
 
-    fun retryDoc(id: String) = withConsent { viewModelScope.launch { extract(id) } }
+    fun retryDoc(id: String) {
+        if (settings.aiOn) withConsent { viewModelScope.launch { extract(id) } }
+    }
 
     fun removeDoc(id: String) {
         val path = _state.value.session?.docs?.firstOrNull { it.id == id }?.path
@@ -394,17 +480,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mutateNow { s -> s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.READING, error = null) else it }) }
         try {
             val r = c.extractor.extract(doc, fields)
+            aiWorked(true)
             mutateNow { s ->
                 val others = matchesOf(s).filter { it.docId != docId }
                 val all = others + r.matches
                 s.copy(
                     docs = s.docs.map {
-                        if (it.id == docId) it.copy(status = DocStatus.DONE, docType = r.docType, found = r.matches.map { m -> m.fieldId }.distinct().size) else it
+                        if (it.id == docId) it.copy(status = DocStatus.DONE, docType = r.docType, kindWarning = DocKinds.mismatch(it.kind, r.docType), found = r.matches.map { m -> m.fieldId }.distinct().size) else it
                     },
                     values = smartMerge(s.schema, all, s.values),
                 )
             }
         } catch (e: Exception) {
+            aiWorked(false)
             mutateNow { s ->
                 s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.ERROR, error = e.message ?: "Error") else it })
             }
@@ -536,9 +624,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { c.storage.save(s) }
     }
 
-    fun ping(onResult: (String) -> Unit) {
+    /** Prueba la IA elegida sin enviar ningún dato de la persona. Devuelve el texto y si funcionó. */
+    fun ping(onResult: (String, Boolean) -> Unit) {
         viewModelScope.launch {
-            onResult(runCatching { c.proxy.ping() }.getOrElse { "Error: ${it.message}" })
+            val text = runCatching { c.proxy.ping() }.getOrElse { "Error: ${it.message}" }
+            val ok = text.startsWith("Conectado")
+            aiWorked(ok)
+            onResult(text, ok)
         }
     }
 

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="output" path="output/" />
+    <!-- Ver un documento aportado con el visor del móvil -->
+    <files-path name="sessions" path="sessions/" />
 </paths>

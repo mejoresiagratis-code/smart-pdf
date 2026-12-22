@@ -3,6 +3,15 @@
 App Android (Kotlin + Jetpack Compose) para **rellenar y firmar cualquier PDF**: con
 formulario (AcroForm) o plano. Sin formularios predefinidos ni campos fijos.
 
+## Con IA o sin IA
+
+La primera vez, la app obliga a elegir. Se cambia después en Ajustes, y un indicador dice siempre cuál está activa.
+
+- **Con IA:** hace falta una clave de Claude, ChatGPT o Grok (o un servidor propio). Son los pasos de abajo.
+- **Sin IA:** nada sale del móvil. Se detectan los huecos de los PDF rellenables y planos, se escriben los
+  valores a mano, se validan y se firma. En los PDF escaneados hay que añadir los huecos a mano, y los
+  documentos aportados solo se guardan para consultarlos.
+
 ## Cómo funciona («lienzo vivo»)
 
 1. **Abrir un PDF.** El PDF es la pantalla. Los huecos salen del propio PDF, sin IA:
@@ -12,7 +21,8 @@ formulario (AcroForm) o plano. Sin formularios predefinidos ni campos fijos.
    («set-of-marks») y devuelve qué dato va, su formato y de quién es. Puede proponer huecos que
    el detector no vio. La persona puede corregir qué es cada campo, quitarlo o añadir uno nuevo
    manteniendo pulsado sobre la página. Lo corregido se recuerda por la huella del PDF.
-3. **Añadir documentos** (DNI, recibos, escrituras… en PDF o foto). Una llamada a Claude por
+3. **Añadir documentos** (DNI, recibos, escrituras… en PDF o foto). Antes se dice de qué tipo es (DNI, NIE,
+   CIF…) y la lista de lo que falta se queda con lo de ese tipo (`core/DocKinds.kt`). Una llamada a Claude por
    documento, en paralelo. El cruce entre documentos se hace **en código** (`core/Merger.kt`):
    normaliza, valida DNI/NIE/CIF/IBAN, detecta conflictos y nunca pisa lo escrito a mano.
    Cada valor muestra de qué documento y página sale.
@@ -42,7 +52,7 @@ Dos modos, en Ajustes:
 - **Directo (recomendado para uso propio):** se pega la clave de la API de Anthropic; se guarda
   cifrada con el Android Keystore y la app llama a `api.anthropic.com` sin servidor intermedio.
   La clave nunca va dentro del APK.
-- **Servidor:** sin clave en el móvil, la app habla con `proxy/claude.php`, que se sube al servidor junto a
+- **Servidor:** sin clave en el móvil y con el servidor escrito en Ajustes, la app habla con `proxy/claude.php`, que se sube al servidor junto a
 `claude.config.php` (copiado de `claude.config.example.php`, **no se sube al repo**). Ver
 `proxy/README.md`. En la app: Ajustes → servidor y clave de la app → «Probar conexión».
 

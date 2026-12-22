@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mejoresiagratis.smartpdf.ui.AiConsentDialog
+import com.mejoresiagratis.smartpdf.ui.AiSetupDialog
+import com.mejoresiagratis.smartpdf.ui.AiStatus
 import com.mejoresiagratis.smartpdf.ui.CanvasScreen
 import com.mejoresiagratis.smartpdf.ui.DoneScreen
 import com.mejoresiagratis.smartpdf.ui.GuideScreen
@@ -66,7 +68,9 @@ class MainActivity : ComponentActivity() {
                         Screen.DONE -> DoneScreen(vm, state)
                     }
                     if (state.askConsent) AiConsentDialog(vm, onAnswer = vm::answerConsent)
-                    state.guide?.let { GuideScreen(it, onClose = vm::closeGuide) }
+                    // Primero se elige con IA o sin IA; la guía de bienvenida cuenta los pasos de ese camino.
+                    if (state.needsSetup) AiSetupDialog(vm)
+                    else state.guide?.let { GuideScreen(it, withAi = state.ai != AiStatus.OFF, onClose = vm::closeGuide) }
                     SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
                 }
             }

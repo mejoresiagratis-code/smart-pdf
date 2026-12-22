@@ -56,9 +56,12 @@ fun PrimaryButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     trailingIcon: ImageVector? = null,
+    /** Menos margen a los lados, para barras donde el texto debe caber entero. */
+    compact: Boolean = false,
 ) {
     Button(
-        onClick = onClick, enabled = enabled, shape = PillShape, contentPadding = ButtonPadding,
+        onClick = onClick, enabled = enabled, shape = PillShape,
+        contentPadding = if (compact) PaddingValues(horizontal = 10.dp) else ButtonPadding,
         modifier = modifier.heightIn(min = ButtonHeight),
     ) { ButtonContent(text, icon, trailingIcon) }
 }

@@ -60,7 +60,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -82,10 +81,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.mejoresiagratis.smartpdf.R
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.mejoresiagratis.smartpdf.data.AiMode
 import com.mejoresiagratis.smartpdf.data.AiProvider
 import com.mejoresiagratis.smartpdf.data.Settings
 import java.text.DateFormat
@@ -98,7 +97,7 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     var consent by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.openPdf(uri) }
-    val open: () -> Unit = { if (vm.settings.consentAccepted) pick.launch(arrayOf("application/pdf")) else consent = true }
+    val open: () -> Unit = { if (!vm.needsConsent) pick.launch(arrayOf("application/pdf")) else consent = true }
 
     Scaffold(
         topBar = {
@@ -126,7 +125,8 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "hero") { Hero(busy = state.busy, onOpen = open) }
+            item(key = "ai") { AiStatusChip(state.ai, vm.aiName, onClick = { showSettings = true }) }
+            item(key = "hero") { Hero(busy = state.busy, withAi = state.ai != AiStatus.OFF, onOpen = open) }
             if (state.sessions.isEmpty()) {
                 item(key = "empty") {
                     Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -191,7 +191,7 @@ fun AiConsentDialog(vm: MainViewModel, onAnswer: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Hero(busy: String?, onOpen: () -> Unit) {
+private fun Hero(busy: String?, withAi: Boolean, onOpen: () -> Unit) {
     val ink = MaterialTheme.colorScheme.primary
     Box(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(ink),
@@ -216,7 +216,8 @@ private fun Hero(busy: String?, onOpen: () -> Unit) {
                 color = Color.White,
             )
             Text(
-                "La IA te dice qué va en cada hueco y busca los datos en tus documentos. Tú revisas y firmas.",
+                if (withAi) "La IA te dice qué va en cada hueco y busca los datos en tus documentos. Tú revisas y firmas."
+                else "La app marca los huecos, tú escribes los datos y firmas. Nada sale de tu móvil.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color(0xFFD6EEEF),
             )
@@ -280,8 +281,9 @@ private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
+fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
     val st = vm.settings
+    var useAi by remember { mutableStateOf(st.aiMode == AiMode.AI) }
     var provider by remember { mutableStateOf(st.provider) }
     var key by remember(provider) { mutableStateOf("") }
     var hasKey by remember(provider) { mutableStateOf(st.hasKey(provider)) }
@@ -295,6 +297,8 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
         st.provider = provider
         if (key.isNotBlank()) st.setKey(provider, key)
         if (provider != AiProvider.CLAUDE) st.setModel(provider, model)
+        st.aiMode = if (useAi) AiMode.AI else AiMode.MANUAL
+        vm.refreshAi()
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(
@@ -311,30 +315,25 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                 Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                SettingsSection("Qué IA usar", "Todas leen el PDF y tus documentos. Cada una con su propia clave, guardada cifrada en este móvil.") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AiProvider.entries.forEach { prov ->
-                            FilterChip(
-                                selected = provider == prov,
-                                onClick = { provider = prov; ping = null },
-                                label = { Text(prov.label) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                SettingsSection("Usar IA", null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (useAi) "Activada. Lee el PDF y los documentos que añadas." else "Apagada. Detectas, rellenas y firmas a mano, y nada sale del móvil.",
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Switch(useAi, { useAi = it; ping = null })
                     }
-                    OutlinedTextField(
-                        key, { key = it },
-                        label = { Text("Clave de ${provider.label} (${provider.company})") },
-                        placeholder = { Text(provider.keyHint) },
-                        supportingText = { if (hasKey) Text("Ya hay una guardada. Pega otra para cambiarla.") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    val ready = hasKey || key.isNotBlank() || (provider == AiProvider.CLAUDE && (url.isNotBlank() || token.isNotBlank()))
+                    if (useAi && !ready) Notice("Falta la clave de ${provider.label}. Hasta que la pongas, la app funciona sin IA.")
+                }
+                if (useAi) SettingsSection("Qué IA usar", "Todas leen el PDF y tus documentos. Cada una con su propia clave, guardada cifrada en este móvil.") {
+                    ProviderPicker(provider, hasKey = st::hasKey, onPick = { provider = it; ping = null })
+                    KeyField(provider, key, hasKey = hasKey, onChange = { key = it })
                     if (hasKey) TextButton(onClick = {
                         st.setKey(provider, ""); hasKey = false
-                        ping = if (provider == AiProvider.CLAUDE) "Clave borrada: se usará el servidor" else "Clave de ${provider.label} borrada"
+                        ping = "Clave de ${provider.label} borrada"
+                        vm.refreshAi()
                     }) { Text("Borrar clave") }
                     if (provider != AiProvider.CLAUDE) {
                         OutlinedTextField(
@@ -347,7 +346,7 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                         )
                     }
                 }
-                if (provider == AiProvider.CLAUDE) SettingsSection("Servidor propio (opcional)", "Solo con Claude y si no hay clave guardada.") {
+                if (useAi && provider == AiProvider.CLAUDE) SettingsSection("Servidor propio (opcional)", "Solo con Claude y si no hay clave guardada.") {
                     OutlinedTextField(url, { url = it }, label = { Text("Servidor (proxy)") }, placeholder = { Text(Settings.DEFAULT_PROXY) }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(token, { token = it }, label = { Text("Clave de la app") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 }
@@ -361,10 +360,11 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                         Switch(audit, { audit = it })
                     }
                 }
-                TonalButton("Probar conexión", onClick = {
+                if (useAi) TonalButton("Probar conexión", onClick = {
                     save()
+                    hasKey = st.hasKey(provider)
                     ping = "Probando…"
-                    vm.ping { ping = it }
+                    if (st.aiOn) vm.ping { text, _ -> ping = text } else ping = "Falta la clave de ${provider.label}"
                 }, modifier = Modifier.fillMaxWidth())
                 ping?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Spacer(Modifier.navigationBarsPadding().imePadding().height(24.dp))
