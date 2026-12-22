@@ -61,7 +61,7 @@ private val STEPS = listOf(
     GuideStep(
         R.drawable.ilus_no_fields,
         "Revisa sobre el propio PDF",
-        "Toca un hueco para ver su ficha y corregirlo. Lo que escribes tú nunca se sobrescribe. Mantén pulsado donde falte un hueco para añadirlo.",
+        "Toca un hueco para ver su ficha y corregirlo; las casillas se marcan tocándolas. Lo que escribes tú nunca se sobrescribe. Mantén pulsado donde falte un hueco para añadirlo.",
     ),
     GuideStep(
         R.drawable.ilus_signature,
@@ -80,7 +80,7 @@ private val STEPS_MANUAL = listOf(
     STEPS[0].copy(text = "Un formulario oficial o un contrato. La app marca los huecos que encuentra. Si el PDF es un escaneo, los añades tú manteniendo pulsado."),
     STEPS[2].copy(
         title = "Rellena sobre el propio PDF",
-        text = "Toca un hueco y escribe el dato. La app comprueba DNI, NIE, CIF, IBAN y fechas. Mantén pulsado donde falte un hueco para añadirlo.",
+        text = "Toca un hueco y escribe el dato; las casillas se marcan tocándolas. La app comprueba DNI, NIE, CIF, IBAN y fechas. Mantén pulsado donde falte un hueco para añadirlo.",
     ),
     STEPS[3],
     STEPS[4],

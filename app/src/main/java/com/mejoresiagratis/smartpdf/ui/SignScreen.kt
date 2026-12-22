@@ -71,6 +71,8 @@ import com.mejoresiagratis.smartpdf.core.Box as PdfBox
 import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
+import com.mejoresiagratis.smartpdf.core.Progress
+import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.sign.SignatureCanvas
 import com.mejoresiagratis.smartpdf.sign.SignatureCropDialog
@@ -110,6 +112,9 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
     var showSpots by remember(s.id) { mutableStateOf(false) }
     val free = if (!showSpots) emptyList() else s.spots.filter { sp -> s.placements.none { PdfOverlap.near(it.box, sp.box) } }
 
+    var confirm by remember { mutableStateOf(false) }
+    val warnings = beforeGenerating(s)
+
     // Sin firma guardada, lo primero es crearla (a mano o desde una foto).
     LaunchedEffect(Unit) { if (state.signature == null) capture = false }
 
@@ -143,7 +148,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                                 onClick = { if (state.signature == null) capture = false else vm.signAllSpots() },
                             )
                         }
-                        PrimaryButton("Generar PDF", onClick = { vm.generate() }, enabled = state.busy == null, modifier = Modifier.weight(1f))
+                        PrimaryButton("Generar PDF", onClick = { if (warnings.isEmpty()) vm.generate() else confirm = true }, enabled = state.busy == null, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -188,7 +193,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             )
 
-            PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom) { m ->
+            PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom, onZoom = { zoom = it }) { m ->
                 Box(
                     Modifier.fillMaxSize().pointerInput(m.page, m.scale, mode, state.signature, state.initials) {
                         detectTapGestures(
@@ -249,6 +254,17 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
         }
     }
 
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Antes de generar el PDF") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { warnings.forEach { Text("• $it") } }
+            },
+            confirmButton = { Button(onClick = { confirm = false; vm.generate() }) { Text("Generar igualmente") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Volver") } },
+        )
+    }
     capture?.let { initials ->
         SignatureCaptureDialog(
             initials = initials,
@@ -266,6 +282,19 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
             )
         }
     }
+}
+
+/** Lo que conviene saber antes de dar el PDF por terminado. Vacío = todo en orden. */
+private fun beforeGenerating(s: Session): List<String> {
+    val fields = s.schema.visible
+    val p = Progress.of(fields, s.values)
+    val invalid = fields.count { f -> s.values[f.id]?.let { Progress.isInvalidManual(it) } == true }
+    return listOfNotNull(
+        "No has puesto ninguna firma.".takeIf { s.placements.none { it.kind == SpotKind.SIGNATURE } },
+        p.review.takeIf { it > 0 }?.let { if (it == 1) "Hay 1 dato propuesto sin revisar." else "Hay $it datos propuestos sin revisar." },
+        invalid.takeIf { it > 0 }?.let { if (it == 1) "1 dato que escribiste no pasa la comprobación." else "$it datos que escribiste no pasan la comprobación." },
+        p.empty.takeIf { it > 0 }?.let { if (it == 1) "Queda 1 campo vacío." else "Quedan $it campos vacíos." },
+    )
 }
 
 private fun decode(d: SignatureData): ImageBitmap? =

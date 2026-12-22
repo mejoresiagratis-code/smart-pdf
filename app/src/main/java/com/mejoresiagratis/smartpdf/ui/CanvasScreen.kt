@@ -3,15 +3,19 @@ package com.mejoresiagratis.smartpdf.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -21,10 +25,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.res.painterResource
 import com.mejoresiagratis.smartpdf.R
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,11 +40,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Draw
@@ -69,19 +79,26 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,7 +106,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.FileProvider
 import com.mejoresiagratis.smartpdf.core.Box as PdfBox
 import com.mejoresiagratis.smartpdf.core.Candidate
@@ -103,6 +122,7 @@ import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSmarts
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Normalize
+import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.RequiredDoc
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SourceDoc
@@ -111,7 +131,7 @@ import com.mejoresiagratis.smartpdf.ui.theme.EmptyRed
 import com.mejoresiagratis.smartpdf.ui.theme.ManualBlue
 import com.mejoresiagratis.smartpdf.ui.theme.OkGreen
 import com.mejoresiagratis.smartpdf.ui.theme.Review
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.io.File
 
 fun statusColor(s: ValueStatus): Color = when (s) {
@@ -130,9 +150,6 @@ fun statusText(s: ValueStatus): String = when (s) {
     ValueStatus.MANUAL -> "Escrito por ti"
 }
 
-/** Lo que falta por mirar: vacío o pendiente de revisión. */
-fun needsAttention(v: FieldValue) = v.status != ValueStatus.CONFIRMED && v.status != ValueStatus.MANUAL
-
 /**
  * «Lienzo vivo»: el PDF es la pantalla. Cada hueco se pinta con el color de su estado, se toca
  * para ver y corregir qué es y qué lleva, y los documentos se van añadiendo desde la bandeja.
@@ -149,7 +166,6 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     var menu by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
 
     var showSettings by remember { mutableStateOf(false) }
     // Qué se está añadiendo. Sobrevive a que Android cierre la app con el selector de ficheros abierto.
@@ -179,17 +195,39 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     }
 
     val values = fields.associate { it.id to MainViewModel.valueOf(s, it.id) }
-    val pending = fields.filter { needsAttention(values.getValue(it.id)) }
-    val ready = fields.size - pending.size
+    val pending = fields.filter { Progress.isPending(it, values.getValue(it.id)) }
+    val progress = Progress.of(fields, values)
 
-    fun nextPending() {
+    /** Siguiente campo por mirar. [solved]: el que está abierto se acaba de resolver y ya no cuenta. */
+    fun nextPending(solved: Boolean = false) {
         val cur = fields.indexOfFirst { it.id == selected }
-        val next = (fields.drop(cur + 1) + fields.take(cur + 1)).firstOrNull { needsAttention(values.getValue(it.id)) }
-        if (next != null) {
-            selected = next.id
-            scope.launch { listState.animateScrollToItem(next.box.page) }
+        // Los enlazados con el resuelto se rellenan con él, aunque el estado aún no haya llegado aquí.
+        val done = if (!solved || cur < 0) emptySet() else (FormSmarts.linked(fields, fields[cur]) + fields[cur]).map { it.id }.toSet()
+        val others = (fields.drop(cur + 1) + fields.take(maxOf(cur, 0))).filter { it.id !in done }
+        val next = others.firstOrNull { Progress.isPending(it, values.getValue(it.id)) }
+        when {
+            next != null -> selected = next.id
+            solved || pending.none { it.id == selected } -> {
+                selected = null
+                vm.say("Todo revisado. Ya puedes firmar.")
+            }
+            else -> vm.say("Este es el último que queda.")
         }
     }
+
+    // Mientras se revisa un campo solo quedan el PDF y su ficha, y el PDF se acerca para leer la celda.
+    val sel = fields.firstOrNull { it.id == selected }
+    val reviewing = sel != null
+    var zoomBefore by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(reviewing) {
+        if (reviewing) {
+            if (zoom < REVIEW_ZOOM) { zoomBefore = zoom; zoom = REVIEW_ZOOM }
+        } else {
+            zoomBefore?.let { if (zoom == REVIEW_ZOOM) zoom = it }
+            zoomBefore = null
+        }
+    }
+    BackHandler(enabled = reviewing) { selected = null }
 
     Scaffold(
         topBar = {
@@ -211,31 +249,50 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
             )
         },
         bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TonalButton(
-                            text = if (s.docs.isEmpty()) "Docs" else "Docs · ${s.docs.size}",
-                            icon = Icons.Default.Description,
-                            onClick = { if (s.docs.isEmpty()) askDocs() else showDocs = true },
-                        )
-                        if (pending.isNotEmpty()) {
-                            PrimaryButton(
-                                text = "Revisar (${pending.size})",
-                                compact = true,
-                                onClick = { nextPending() },
-                                modifier = Modifier.weight(1f),
+            if (sel != null) {
+                ReviewPanel {
+                    FieldSheet(
+                        field = sel,
+                        value = values.getValue(sel.id),
+                        session = s,
+                        withAi = withAi,
+                        left = pending.size,
+                        onSaveField = { vm.updateField(it) },
+                        onValue = { vm.setValue(sel, it) },
+                        onPick = { vm.pickCandidate(sel, it) },
+                        onRemove = { vm.removeField(sel); selected = null },
+                        onLeaveBlank = { vm.leaveBlank(sel); nextPending(solved = true) },
+                        onNext = { nextPending(solved = it) },
+                        onClose = { selected = null },
+                    )
+                }
+            } else {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TonalButton(
+                                text = if (s.docs.isEmpty()) "Docs" else "Docs · ${s.docs.size}",
+                                icon = Icons.Default.Description,
+                                onClick = { if (s.docs.isEmpty()) askDocs() else showDocs = true },
                             )
-                            FilledTonalIconButton(onClick = { vm.go(Screen.SIGN) }, modifier = Modifier.size(52.dp)) {
-                                Icon(Icons.Default.Draw, "Firmar")
+                            if (pending.isNotEmpty()) {
+                                PrimaryButton(
+                                    text = "Revisar (${pending.size})",
+                                    compact = true,
+                                    onClick = { nextPending() },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilledTonalIconButton(onClick = { vm.go(Screen.SIGN) }, modifier = Modifier.size(52.dp)) {
+                                    Icon(Icons.Default.Draw, "Firmar")
+                                }
+                            } else {
+                                PrimaryButton(text = "Firmar", icon = Icons.Default.Draw, onClick = { vm.go(Screen.SIGN) }, modifier = Modifier.weight(1f))
                             }
-                        } else {
-                            PrimaryButton(text = "Firmar", icon = Icons.Default.Draw, onClick = { vm.go(Screen.SIGN) }, modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -243,63 +300,64 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)) {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column {
-                    if (fields.isNotEmpty()) {
-                        val review = pending.count { values.getValue(it.id).status != ValueStatus.EMPTY }
-                        ProgressSummary(ready, review, pending.size - review, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
-                    }
-                    AiStatusChip(state.ai, vm.aiName, onClick = { showSettings = true }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                }
-            }
-            if (state.busy != null) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(state.busy, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            }
-            val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
-            if (reading > 0) {
-                AiBanner(
-                    if (reading == 1) "${vm.aiName} está leyendo 1 documento" else "${vm.aiName} está leyendo $reading documentos",
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                )
-            }
-            // Se abrió sin IA (o falló) y ahora está activada: se ofrece leerlo, sin hacerlo por su cuenta.
-            if (withAi && state.busy == null && fields.isNotEmpty() && (!s.schema.labeled || s.schema.withoutAi)) {
-                TonalButton(
-                    "Leer este PDF con ${vm.aiName}", icon = Icons.Default.AutoAwesome, onClick = { vm.relabel() },
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                )
-            }
-            s.schema.profile?.let { profile ->
-                ProfileCard(
-                    profile = profile,
-                    docs = s.docs,
-                    idKind = s.idKind,
-                    onIdKind = { vm.setIdKind(it) },
-                    onAddFor = { askDocs(it) },
-                    onAddDocs = { askDocs() },
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                )
-            }
-            if (fields.isEmpty() && state.busy == null) {
-                Card(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    shape = MaterialTheme.shapes.medium,
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Image(painterResource(R.drawable.ilus_no_fields), null, Modifier.size(width = 88.dp, height = 66.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno" +
-                                if (withAi) ", o usa «Volver a leer los campos con IA» en el menú ⋮." else ".",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+            if (!reviewing) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column {
+                        if (progress.total > 0) {
+                            ProgressSummary(progress.ready, progress.review, progress.empty, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
+                        }
+                        AiStatusChip(state.ai, vm.aiName, onClick = { showSettings = true }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
+                if (state.busy != null) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text(state.busy, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
+                if (reading > 0) {
+                    AiBanner(
+                        if (reading == 1) "${vm.aiName} está leyendo 1 documento" else "${vm.aiName} está leyendo $reading documentos",
+                        Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    )
+                }
+                // Se abrió sin IA (o falló) y ahora está activada: se ofrece leerlo, sin hacerlo por su cuenta.
+                if (withAi && state.busy == null && fields.isNotEmpty() && (!s.schema.labeled || s.schema.withoutAi)) {
+                    TonalButton(
+                        "Leer este PDF con ${vm.aiName}", icon = Icons.Default.AutoAwesome, onClick = { vm.relabel() },
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    )
+                }
+                s.schema.profile?.let { profile ->
+                    ProfileCard(
+                        profile = profile,
+                        docs = s.docs,
+                        idKind = s.idKind,
+                        onIdKind = { vm.setIdKind(it) },
+                        onAddFor = { askDocs(it) },
+                        onAddDocs = { askDocs() },
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    )
+                }
+                if (fields.isEmpty() && state.busy == null) {
+                    Card(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Image(painterResource(R.drawable.ilus_no_fields), null, Modifier.size(width = 88.dp, height = 66.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno" +
+                                    if (withAi) ", o usa «Volver a leer los campos con IA» en el menú ⋮." else ".",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
             }
-            PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom, listState = listState) { m ->
+            PdfPages(file = File(s.pdfPath), pageSizes = s.schema.pageSizes, zoom = zoom, onZoom = { zoom = it }, listState = listState, focus = sel?.box) { m ->
                 // Capa de toques: mantener pulsado añade un hueco donde no lo hay
                 Box(
                     Modifier.fillMaxSize().pointerInput(m.page, m.scale) {
@@ -313,28 +371,15 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                 )
                 fields.filter { it.box.page == m.page }.forEach { f ->
                     val v = values.getValue(f.id)
-                    FieldOverlay(m, f, v, selected == f.id) { selected = f.id }
+                    // Una casilla que no propone la IA se marca y desmarca tocándola; su ficha se abre manteniendo pulsado.
+                    val direct = Progress.isBox(f) && (v.status == ValueStatus.EMPTY || v.status == ValueStatus.MANUAL)
+                    FieldOverlay(
+                        m, f, v, selected == f.id,
+                        onClick = { if (direct) vm.setValue(f, if (Merger.truthy(v.value)) "" else Merger.CHECKED) else selected = f.id },
+                        onLongClick = { selected = f.id },
+                    )
                 }
             }
-        }
-    }
-
-    // --- Ficha de un campo ---
-    val sel = fields.firstOrNull { it.id == selected }
-    if (sel != null) {
-        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(onDismissRequest = { selected = null }, sheetState = sheet) {
-            FieldSheet(
-                field = sel,
-                value = values.getValue(sel.id),
-                session = s,
-                withAi = withAi,
-                onSaveField = { vm.updateField(it) },
-                onValue = { vm.setValue(sel, it) },
-                onPick = { vm.pickCandidate(sel, it) },
-                onRemove = { vm.removeField(sel); selected = null },
-                onNext = { nextPending() },
-            )
         }
     }
 
@@ -373,11 +418,10 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
 
     if (showList) {
         ModalBottomSheet(onDismissRequest = { showList = false }) {
-            FieldList(s, onOpen = { f ->
+            FieldList(s, onLeaveAllBlank = { vm.leaveAllBlank() }, onOpen = { f ->
                 showList = false
                 if (f.hidden) vm.restoreField(f)
                 selected = f.id
-                scope.launch { listState.animateScrollToItem(f.box.page) }
             })
         }
     }
@@ -404,14 +448,16 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected: Boolean, onClick: () -> Unit) {
-    val color = statusColor(v.status)
+private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+    // Sin marcar no es un fallo: la casilla se ve en gris, no en rojo.
+    val color = if (Progress.isBox(f) && v.status == ValueStatus.EMPTY) MaterialTheme.colorScheme.outline else statusColor(v.status)
     Box(
         Modifier
             .boxAt(m, f.box)
             .fieldFrame(v.status, color, isSelected)
-            .clickable(onClick = onClick),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Abrir la ficha"),
         contentAlignment = Alignment.CenterStart,
     ) {
         val shown = when {
@@ -424,16 +470,21 @@ private fun FieldOverlay(m: PageMapper, f: FormField, v: FieldValue, isSelected:
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FieldSheet(
+private fun ColumnScope.FieldSheet(
     field: FormField,
     value: FieldValue,
     session: Session,
     withAi: Boolean,
+    /** Cuántos campos quedan por mirar, contando este. */
+    left: Int,
     onSaveField: (FormField) -> Unit,
     onValue: (String) -> Unit,
     onPick: (Candidate) -> Unit,
     onRemove: () -> Unit,
-    onNext: () -> Unit,
+    onLeaveBlank: () -> Unit,
+    /** Pasa al siguiente pendiente; true si este queda resuelto. */
+    onNext: (Boolean) -> Unit,
+    onClose: () -> Unit,
 ) {
     var editMeaning by remember(field.id) { mutableStateOf(field.label.isBlank() || field.source == FieldSource.USER) }
     var label by remember(field.id) { mutableStateOf(field.label) }
@@ -442,39 +493,56 @@ private fun FieldSheet(
     var format by remember(field.id) { mutableStateOf(field.format) }
     var type by remember(field.id) { mutableStateOf(field.type) }
     var text by remember(field.id, value.value) { mutableStateOf(value.value) }
+    val isText = !Merger.isChoice(field)
+    val dirty = isText && text != value.value
 
+    // Cerrar la ficha o pasar a otro campo no pierde lo que ya se había escrito.
+    val draft = remember(field.id) { Draft() }
+    SideEffect { draft.unsaved = if (dirty) text else null }
+    DisposableEffect(field.id) { onDispose { if (!draft.discard) draft.unsaved?.let(onValue) } }
+
+    fun saveAndNext() {
+        val solved = if (dirty) text.isNotBlank() else !Progress.isPending(field, value)
+        if (dirty) { onValue(text); draft.discard = true }
+        onNext(solved)
+    }
+
+    // En un campo vacío, el teclado sale solo: lo normal es abrirlo para escribir.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(field.id) {
+        if (isText && value.value.isBlank() && value.candidates.isEmpty() && !editMeaning) {
+            delay(250) // la ficha aún se está abriendo
+            runCatching { focus.requestFocus() }
+        }
+    }
+
+    // Cada campo se empieza a leer por arriba, aunque en el anterior se hubiera bajado.
+    val scroll = rememberScrollState()
+    LaunchedEffect(field.id) { scroll.scrollTo(0) }
+
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        StatusPill(value.status, if (Progress.isLeftBlank(value) && isText) "En blanco" else shortStatusText(value.status))
+        if (left > 0) {
+            Spacer(Modifier.width(10.dp))
+            Text(if (left == 1) "Queda 1" else "Quedan $left", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = { editMeaning = !editMeaning }) {
+            Text(if (editMeaning) "Cerrar edición" else "Editar qué es", style = MaterialTheme.typography.labelMedium)
+        }
+        IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Cerrar la ficha") }
+    }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(scroll).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // --- Cabecera: estado y acción en una fila; nombre y descripción debajo, a todo el ancho ---
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusPill(value.status)
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { editMeaning = !editMeaning }) {
-                    Text(if (editMeaning) "Cerrar" else "Editar qué es", style = MaterialTheme.typography.labelMedium)
-                }
-            }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 field.label.ifBlank { "Campo sin nombre" },
-                style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (field.meaning.isNotBlank()) {
-                Text(field.meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            val meta = listOfNotNull(
-                "Página ${field.box.page + 1}",
-                sourceText(field),
-                field.owner.takeIf { it.isNotBlank() }?.let { "de $it" },
-            ).joinToString(" · ")
-            Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val twins = FormSmarts.linked(session.schema.visible, field).size
-            if (twins > 0) {
-                Text(
-                    if (twins == 1) "Enlazado con otro hueco: al cambiarlo se cambian los dos" else "Enlazado con $twins huecos más: al cambiarlo se cambian todos",
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                )
+                Text(field.meaning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -499,7 +567,7 @@ private fun FieldSheet(
                     onSaveField(field.copy(label = label.trim(), meaning = meaning.trim(), owner = owner.trim(), format = format, type = type, source = if (field.source == FieldSource.ACROFORM) field.source else FieldSource.USER, confidence = 1f))
                     editMeaning = false
                 })
-                OutlinedButton(onClick = onRemove) {
+                OutlinedButton(onClick = { draft.discard = true; onRemove() }) {
                     Icon(Icons.Default.Delete, null)
                     Spacer(Modifier.width(4.dp))
                     Text("No es un campo")
@@ -512,8 +580,6 @@ private fun FieldSheet(
         (value.message ?: statusReason(value.status))?.let { Notice(it) }
 
         // --- Valor ---
-        SectionLabel(if (field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO) "Casilla" else "Valor")
-
         when (field.type) {
             FieldType.CHECKBOX, FieldType.RADIO -> Row(
                 Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
@@ -540,21 +606,20 @@ private fun FieldSheet(
                     supportingText = { if (field.maxLen > 0) Text("${text.length}/${field.maxLen}") },
                     shape = MaterialTheme.shapes.medium,
                     textStyle = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = keyboardFor(field),
+                    keyboardActions = KeyboardActions(onNext = { saveAndNext() }),
+                    trailingIcon = if (text.isEmpty()) null else {
+                        { IconButton(onClick = { text = "" }) { Icon(Icons.Default.Close, "Vaciar") } }
+                    },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
-                if (text != value.value || value.value.isNotBlank()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (text != value.value) PrimaryButton("Guardar valor", onClick = { onValue(text) })
-                        if (value.value.isNotBlank()) TextButton(onClick = { onValue(""); text = "" }) { Text("Vaciar") }
-                    }
-                }
             }
         }
 
         if (value.candidates.isNotEmpty()) {
             SectionLabel("Encontrado en tus documentos")
             val isBox = field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO
-            value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, isBox = isBox, onPick = { onPick(c) }) }
+            value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, isBox = isBox, onPick = { text = c.value; onPick(c) }) }
         } else if (withAi && session.docs.isEmpty()) {
             Notice("Añade documentos (DNI, recibos, escrituras…) y la IA buscará este dato.", warn = false)
         }
@@ -566,9 +631,80 @@ private fun FieldSheet(
                 maxLines = 4, overflow = TextOverflow.Ellipsis,
             )
         }
-        TonalButton("Siguiente pendiente", onClick = onNext, icon = Icons.Default.SkipNext, modifier = Modifier.fillMaxWidth())
+        val meta = listOfNotNull(
+            "Página ${field.box.page + 1}",
+            sourceText(field),
+            field.owner.takeIf { it.isNotBlank() }?.let { "de $it" },
+        ).joinToString(" · ")
+        Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val twins = FormSmarts.linked(session.schema.visible, field).size
+        if (twins > 0) {
+            Text(
+                if (twins == 1) "Enlazado con otro hueco: al cambiarlo se cambian los dos" else "Enlazado con $twins huecos más: al cambiarlo se cambian todos",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+    // Los botones quedan fijos: se llega a ellos sin bajar, también con el teclado abierto.
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isText && text.isBlank() && value.status == ValueStatus.EMPTY) {
+            TextButton(onClick = { draft.discard = true; onLeaveBlank() }) { Text("Dejar en blanco") }
+        }
+        PrimaryButton(
+            if (dirty) "Guardar y siguiente" else "Siguiente",
+            onClick = { saveAndNext() }, icon = Icons.Default.SkipNext, compact = true, modifier = Modifier.weight(1f),
+        )
     }
 }
+
+/** Ampliación mínima del PDF mientras se revisa un campo. */
+private const val REVIEW_ZOOM = 1.8f
+
+/**
+ * Hueco de la ficha bajo el PDF. No lo tapa: ocupa como mucho la mitad de lo que deja libre el
+ * teclado, y el PDF se queda con el resto para enseñar la celda.
+ */
+@Composable
+private fun ReviewPanel(content: @Composable ColumnScope.() -> Unit) {
+    val density = LocalDensity.current
+    val keyboard = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val maxPanel = ((LocalConfiguration.current.screenHeightDp.dp - keyboard) * 0.5f).coerceAtLeast(180.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shadowElevation = 8.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().heightIn(max = maxPanel), content = content)
+    }
+}
+
+/** Lo escrito en una ficha que todavía no se ha guardado. */
+private class Draft {
+    var unsaved: String? = null
+    /** Ya está guardado, o el campo se ha quitado: no hay nada que rescatar. */
+    var discard = false
+}
+
+/** Teclado adecuado al dato, con «Siguiente» para rellenar seguido. */
+private fun keyboardFor(f: FormField) = KeyboardOptions(
+    keyboardType = when (f.format) {
+        "phone" -> KeyboardType.Phone
+        "email" -> KeyboardType.Email
+        "postal_code" -> KeyboardType.Number
+        "money" -> KeyboardType.Decimal
+        else -> KeyboardType.Text
+    },
+    capitalization = when (f.format) {
+        "nif", "iban" -> KeyboardCapitalization.Characters
+        "name", "address" -> KeyboardCapitalization.Words
+        "email" -> KeyboardCapitalization.None
+        else -> KeyboardCapitalization.Sentences
+    },
+    imeAction = if (f.type == FieldType.MULTILINE) ImeAction.Default else ImeAction.Next,
+)
 
 private fun sourceText(f: FormField) = when (f.source) {
     FieldSource.ACROFORM -> "campo del formulario"
@@ -667,11 +803,11 @@ private fun openDoc(ctx: Context, d: SourceDoc) {
 }
 
 @Composable
-private fun FieldList(s: Session, onOpen: (FormField) -> Unit) {
+private fun FieldList(s: Session, onLeaveAllBlank: () -> Unit, onOpen: (FormField) -> Unit) {
     var filter by remember { mutableStateOf(0) }
     val all = s.schema.fields
     val shown = when (filter) {
-        0 -> all.filter { !it.hidden && needsAttention(MainViewModel.valueOf(s, it.id)) }
+        0 -> all.filter { !it.hidden && Progress.isPending(it, MainViewModel.valueOf(s, it.id)) }
         1 -> all.filter { !it.hidden }
         else -> all.filter { it.hidden }
     }
@@ -683,6 +819,13 @@ private fun FieldList(s: Session, onOpen: (FormField) -> Unit) {
             FilterChip(filter == 1, { filter = 1 }, { Text("Todos") })
             FilterChip(filter == 2, { filter = 2 }, { Text("Quitados") })
         }
+        val empty = Progress.of(s.schema.visible, s.values).empty
+        if (filter == 0 && empty > 0) {
+            TextButton(onClick = onLeaveAllBlank) { Text(if (empty == 1) "Dejar en blanco el que está vacío" else "Dejar en blanco los $empty vacíos") }
+        }
+        if (filter == 0 && shown.isEmpty()) {
+            Text("No queda nada por mirar.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 16.dp))
+        }
         LazyColumn(Modifier.fillMaxWidth().height(420.dp)) {
             items(shown, key = { it.id }) { f ->
                 val v = MainViewModel.valueOf(s, f.id)
@@ -692,7 +835,7 @@ private fun FieldList(s: Session, onOpen: (FormField) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(f.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            (if (f.hidden) "Toca para recuperarlo · " else "") + "p.${f.box.page + 1}" + (if (v.value.isNotBlank()) " · ${v.value}" else ""),
+                            (if (f.hidden) "Toca para recuperarlo · " else "") + "p.${f.box.page + 1}" + (if (v.value.isNotBlank()) " · ${v.value}" else if (Progress.isLeftBlank(v) && !Progress.isBox(f)) " · en blanco" else ""),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
