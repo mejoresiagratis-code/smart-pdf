@@ -37,6 +37,11 @@ class SignSpotsTest {
         assertFalse(SignSpots.isOther("Firma del solicitante o representante"))
     }
 
+    @Test fun `una etiqueta larga en mayusculas tambien vale`() {
+        val l = SignCues.labels(line(538f, "FIRMA DEL SOLICITANTE ( o representante legal, en su caso)", 266f), cue).single()
+        assertFalse(SignSpots.isOther(l.text))
+    }
+
     @Test fun `un titulo numerado o una frase no son sitios para firmar`() {
         assertTrue(SignCues.labels(line(400f, "9. FIRMA DE LA SOLICITUD", 50f), cue).isEmpty())
         assertTrue(SignCues.labels(line(400f, "FIRMA del solicitante.", 50f), cue).isEmpty())
@@ -64,5 +69,13 @@ class SignSpotsTest {
         )
         assertEquals(listOf("texto", "empresa"), out.map { it.id })
         assertEquals(listOf(false, true), out.map { it.other })
+    }
+
+    @Test fun `el campo grande bajo la etiqueta es la firma aunque no lo diga su nombre`() {
+        val label = Box(0, 260f, 366f, 90f, 9f)
+        val sign = FormField(id = "Texto90", box = Box(0, 260f, 377f, 250f, 50f), source = FieldSource.ACROFORM)
+        val date = FormField(id = "dia", box = Box(0, 260f, 377f, 100f, 14f), source = FieldSource.ACROFORM)
+        assertEquals("Texto90", SignSpots.boxUnder(label, listOf(date, sign))?.id)
+        assertNull(SignSpots.boxUnder(label, listOf(date, sign.copy(box = sign.box.copy(y = 420f)))))
     }
 }

@@ -44,6 +44,8 @@ object SignCues {
         if (norm(t) == "firmado" && norm(next).startsWith("por")) return false // sello de firma digital
         if (t.endsWith(":") || next.startsWith(":")) return true
         if (norm(t) == "fdo") return true
+        // «FIRMA DEL SOLICITANTE (o representante legal, en su caso)»
+        if (i == 0 && t == "FIRMA" && line.size <= 14 && norm(next) in setOf("de", "del")) return true
         // Bloques de una columna con pocas palabras alrededor de la etiqueta
         val near = line.filter { abs(it.x - w.x) < 200f }
         if (near.size <= 5) return true

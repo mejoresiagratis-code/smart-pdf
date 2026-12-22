@@ -401,6 +401,8 @@ class PdfAnalyzer {
             if (gap < 60f) continue
             if (next != null && next.text.any { it in FILLER_CHARS }) continue // ya cubierto por c)
             val b = Box(page, w.right + 4f, w.y - 2f, min(gap, 320f), w.h + 4f)
+            // «… en las siguientes direcciones Web:» y debajo los enlaces: no hay nada que escribir.
+            if (words.any { it.y - w.y in 6f..18f && it.text.startsWith("http") }) continue
             if (free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.5f)
         }
         return out
@@ -410,7 +412,7 @@ class PdfAnalyzer {
     // Huecos de firma por texto
     // ------------------------------------------------------------------------------------
 
-    private fun signatureCues(page: Int, words: List<Word>, fields: List<FormField>, frames: List<Box>, g: PageGeom): List<SignSpot> {
+    private fun signatureCues(page: Int, words: List<Word>, fields: MutableList<FormField>, frames: List<Box>, g: PageGeom): List<SignSpot> {
         val out = mutableListOf<SignSpot>()
         // Sin las palabras escritas de lado («Firma (9)» en el margen): solo dan nombre al apartado.
         val level = words.filter { it.readable && (it.text.length < 3 || it.w >= it.text.length * it.h * 0.35f) }
@@ -424,7 +426,10 @@ class PdfAnalyzer {
             // «Firma del solicitante» y, más abajo, «Fdo.:» son la misma firma.
             val same = l.isName && titles.any { t -> l.y > t.y && l.y - t.bottom < 120f && l.x < t.x + 120f && l.right > t.x - 20f }
             if (same) continue
-            val free = SignSpots.freeBox(box, above = l.isName, taken + out.map { it.box }, size, frames) ?: continue
+            // El recuadro de la firma puede ser un campo de texto sin nombre: ahí se firma, no se escribe.
+            val field = if (l.isName) null else SignSpots.boxUnder(box, fields)
+            if (field != null) fields -= field
+            val free = field?.box ?: SignSpots.freeBox(box, above = l.isName, taken + out.map { it.box }, size, frames) ?: continue
             val reach = if (l.isName) 120f else 60f
             val heading = level.filter { it.bottom <= l.y && l.y - it.bottom < reach && it.x < l.x + 130f && it.right > l.x - 20f }.joinToString(" ") { it.text }
             out += SignSpot("", free, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, l.text.take(80), 0.7f, other = SignSpots.isOther(l.text, heading))

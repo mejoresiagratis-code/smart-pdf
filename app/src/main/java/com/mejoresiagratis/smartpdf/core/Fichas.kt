@@ -149,6 +149,32 @@ object Fichas {
             "EX-18, registro de ciudadano de la UE", Ficha.Band(0, 424f, 514f),
         ),
         Ficha(
+            hash = "4e76cb2671560882762ffbc5268d3ae6a156c55de48bef8d65951aca89717bca",
+            name = "EX-07, residencia y trabajo por cuenta propia",
+            questions = listOf(
+                Question("inicial", "Autorización inicial", T),
+                Question("renovacion", "Renovación", T),
+                Question("ampliacion", "Ampliar a otras comunidades autónomas", T),
+                Question("sociedad", "¿La actividad la lleva una sociedad (persona jurídica)?"),
+                Question("legal", "¿Actúa por la persona extranjera un representante legal (padre, madre, tutor…)?"),
+                representative,
+                Question("notificaciones", "¿Quieres las notificaciones en un domicilio distinto del de quien la pide?"),
+            ),
+            rules = listOf(
+                Ficha.Section(Ficha.Band(0, 310f, 325f), listOf("legal"), "Representante legal, en su caso"),
+                Ficha.Section(Ficha.Band(0, 389f, 406f, right = 450f), listOf("sociedad"), "Rellenar en caso de constituirse en persona jurídica"),
+                Ficha.Section(Ficha.Band(0, 523f, 608f), listOf(representative.id), REPRESENTATIVE),
+                Ficha.Section(
+                    Ficha.Band(0, 654f, 722f), listOf("notificaciones"),
+                    "se indiquen en el apartado “domicilio a efectos de notificaciones” o, en su defecto, al solicitante",
+                ),
+                Ficha.Section(Ficha.Band(1, 124f, 162f), listOf("inicial"), "Supuesto general de residente fuera de España (art. 85)"),
+                Ficha.Section(Ficha.Band(1, 207f, 245f), listOf("renovacion"), "Titular de autorización de residencia temporal y trabajo cuenta propia Inicial/Renovada"),
+                Ficha.Section(Ficha.Band(1, 289f, 299f), listOf("ampliacion"), "Misma actividad en varias Comunidades Autónomas"),
+            ),
+            quotesInText = true,
+        ),
+        Ficha(
             hash = "b690598b328909bd8352e6e4fcb29df24779e3062d3c8d645b5376e909911550",
             name = "EX-10, residencia por circunstancias excepcionales",
             questions = listOf(

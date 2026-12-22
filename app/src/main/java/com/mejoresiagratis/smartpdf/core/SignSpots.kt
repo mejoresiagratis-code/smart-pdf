@@ -45,6 +45,17 @@ object SignSpots {
     }
 
     /**
+     * El campo de texto que ocupa el recuadro de la firma bajo la etiqueta [label], aunque su nombre
+     * no lo diga («Texto90»): grande, pegado debajo y sin nada que hable de fecha, lugar o nombre.
+     */
+    fun boxUnder(label: Box, fields: List<FormField>): FormField? = fields.filter { f ->
+        val b = f.box
+        f.source == FieldSource.ACROFORM && (f.type == FieldType.TEXT || f.type == FieldType.MULTILINE) &&
+            b.page == label.page && b.h in 30f..130f && b.w in 80f..320f &&
+            b.y - label.bottom in -6f..12f && b.x < label.right && b.right > label.x
+    }.minByOrNull { abs(it.box.y - label.bottom) }
+
+    /**
      * El mejor hueco libre para la etiqueta [label]: debajo o a su derecha, y encima si es un «Fdo.:»,
      * que se escribe bajo la firma. [taken] es lo que ya hay en la página y [frames], los recuadros
      * dibujados: si hay uno vacío junto a la etiqueta, es ese. null si no cabe.
