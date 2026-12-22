@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.mejoresiagratis.smartpdf.core.DocKind
 import com.mejoresiagratis.smartpdf.core.DocKinds
 import com.mejoresiagratis.smartpdf.core.DocProfile
+import com.mejoresiagratis.smartpdf.core.Need
 import com.mejoresiagratis.smartpdf.core.RequiredDoc
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 
@@ -61,6 +62,8 @@ fun ProfileCard(
     docs: List<SourceDoc>,
     idKind: DocKind?,
     onIdKind: (DocKind?) -> Unit,
+    /** Si un papel hace falta según las respuestas sobre el trámite. */
+    needOf: (RequiredDoc) -> Need,
     /** Añadir un papel concreto de la lista. */
     onAddFor: (RequiredDoc) -> Unit,
     onAddDocs: () -> Unit,
@@ -69,7 +72,10 @@ fun ProfileCard(
     var open by rememberSaveable { mutableStateOf(docs.isEmpty()) }
     val choices = DocKinds.idChoices(profile.requiredDocs)
     val chosen = idKind?.takeIf { it in choices }
-    val needed = DocKinds.relevant(profile.requiredDocs, chosen)
+    // Lo que no aplica se oculta, salvo que ya se haya añadido; siempre se puede volver a enseñar.
+    val (skipped, needed) = DocKinds.relevant(profile.requiredDocs, chosen)
+        .partition { needOf(it) == Need.NOT_NEEDED && !DocKinds.covers(it, docs, chosen) }
+    var showSkipped by rememberSaveable { mutableStateOf(false) }
     val covered = needed.count { r -> DocKinds.covers(r, docs, chosen) }
     Card(
         modifier.fillMaxWidth().animateContentSize(),
@@ -114,7 +120,21 @@ fun ProfileCard(
                     if (needed.isNotEmpty()) {
                         Text("Qué necesitas tener a mano", style = MaterialTheme.typography.labelLarge)
                         needed.forEach { r ->
-                            NeededRow(r, DocKinds.titleFor(r, chosen), DocKinds.covers(r, docs, chosen), onAdd = { onAddFor(r) })
+                            NeededRow(r, DocKinds.titleFor(r, chosen), DocKinds.covers(r, docs, chosen), sure = needOf(r) == Need.NEEDED, onAdd = { onAddFor(r) })
+                        }
+                    }
+                    if (skipped.isNotEmpty()) {
+                        TextButton(onClick = { showSkipped = !showSkipped }) {
+                            Text(
+                                when {
+                                    showSkipped -> "Ocultar lo que no te hace falta"
+                                    skipped.size == 1 -> "Ver 1 documento que no te hace falta"
+                                    else -> "Ver ${skipped.size} documentos que no te hacen falta"
+                                }
+                            )
+                        }
+                        if (showSkipped) skipped.forEach { r ->
+                            NeededRow(r, DocKinds.titleFor(r, chosen), done = false, sure = false, onAdd = { onAddFor(r) })
                         }
                     }
                     profile.tips.forEach { tip ->
@@ -133,7 +153,7 @@ fun ProfileCard(
 }
 
 @Composable
-private fun NeededRow(r: RequiredDoc, title: String, done: Boolean, onAdd: () -> Unit) {
+private fun NeededRow(r: RequiredDoc, title: String, done: Boolean, sure: Boolean, onAdd: () -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
         Icon(
             if (done) Icons.Default.CheckCircle else Icons.Outlined.Circle, if (done) "Añadido" else "Falta",
@@ -143,7 +163,7 @@ private fun NeededRow(r: RequiredDoc, title: String, done: Boolean, onAdd: () ->
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                title + if (r.mandatory) "" else " (si aplica)",
+                title + if (r.mandatory || sure) "" else " (si aplica)",
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (done) FontWeight.Normal else FontWeight.Medium,
             )

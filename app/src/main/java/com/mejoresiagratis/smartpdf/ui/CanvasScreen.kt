@@ -336,7 +336,9 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                 val guide = s.schema.guide
                 if (guide != null && guide.questions.isNotEmpty()) {
                     GuideCard(
-                        guide, s.answers, skipped = fields.count { s.needOf(it) == Need.NOT_NEEDED },
+                        guide, s.answers,
+                        skipped = fields.count { s.needOf(it) == Need.NOT_NEEDED },
+                        doubts = fields.count { s.needOf(it) == Need.DOUBT },
                         onOpen = { showGuide = true },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
@@ -352,6 +354,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         docs = s.docs,
                         idKind = s.idKind,
                         onIdKind = { vm.setIdKind(it) },
+                        needOf = { Relevance.docNeed(it.name, s.schema.docRules, s.schema.guide, s.answers) },
                         onAddFor = { askDocs(it) },
                         onAddDocs = { askDocs() },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),

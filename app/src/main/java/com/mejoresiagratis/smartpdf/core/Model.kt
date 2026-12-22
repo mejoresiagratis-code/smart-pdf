@@ -120,6 +120,8 @@ data class FormSchema(
     val aiSpots: List<SignSpot> = emptyList(),
     /** Qué campos hacen falta según el trámite. null = no se sabe; sin preguntas = no hay nada que preguntar. */
     val guide: FormGuide? = null,
+    /** Qué documentación depende de esas respuestas. null = aún no se sabe y se pide toda. */
+    val docRules: DocRules? = null,
 ) {
     val visible get() = fields.filter { !it.hidden }
     /** Los que rellena la persona: en estos se proponen datos. */

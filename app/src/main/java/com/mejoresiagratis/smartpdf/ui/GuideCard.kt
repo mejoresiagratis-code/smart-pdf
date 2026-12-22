@@ -29,7 +29,7 @@ import com.mejoresiagratis.smartpdf.core.RuleSource
 
 /** En el lienzo: qué trámite se ha elegido y cuántas casillas quedan fuera. Se toca para contestar. */
 @Composable
-fun GuideCard(guide: FormGuide, answers: Map<String, Answer>, skipped: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun GuideCard(guide: FormGuide, answers: Map<String, Answer>, skipped: Int, doubts: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val chosen = guide.questions.firstOrNull { it.group.isNotEmpty() && answers[it.id] == Answer.YES }
     val left = openQuestions(guide, answers)
     Card(
@@ -51,6 +51,8 @@ fun GuideCard(guide: FormGuide, answers: Map<String, Answer>, skipped: Int, onOp
                 val parts = listOfNotNull(
                     skipped.takeIf { it > 0 }?.let { skippedText(it) },
                     left.takeIf { it > 0 }?.let { if (it == 1) "Queda 1 pregunta" else "Quedan $it preguntas" },
+                    // Con todo contestado, lo que sigue en duda es lo que no se pudo comprobar.
+                    doubts.takeIf { it > 0 && left == 0 }?.let { if (it == 1) "1 en duda" else "$it en duda" },
                 )
                 Text(
                     parts.joinToString(" · ").ifEmpty { "Toca para cambiar tus respuestas" },

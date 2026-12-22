@@ -33,6 +33,7 @@ La primera vez, al terminar la guía, la app pide elegir y lo recuerda. Con IA, 
    (`ai/GuideBuilder.kt`) y solo valen si la frase en la que se apoyan está de verdad en su texto. Sin IA hay fichas de
    algunos formularios oficiales (`core/Fichas.kt`), atadas a la versión exacta del PDF. Sin frase comprobada ni
    ficha revisada, la casilla queda en duda y sigue pendiente.
+   Con IA, la documentación que no aplica según las respuestas también se oculta, y se puede volver a ver.
 4. **Firmar.** Vista previa con los datos puestos, huecos de firma sugeridos, «Firmar en todos»
    y colocación libre (mantener pulsado). Firma dibujada o desde foto, iniciales y fecha.
 5. **Generar** el PDF final (aplanado), guardarlo en el móvil o compartirlo. Avisa antes si falta la firma o quedan datos.

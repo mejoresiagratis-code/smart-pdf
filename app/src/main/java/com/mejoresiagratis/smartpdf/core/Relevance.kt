@@ -45,6 +45,14 @@ data class FormGuide(
     }
 }
 
+/** El documento [doc] solo hay que aportarlo si alguna de las preguntas [anyOf] es «sí». */
+@Serializable
+data class DocRule(val doc: String, val anyOf: List<String>)
+
+/** Qué documentación depende de las respuestas. Solo vale para las preguntas con las que se hizo. */
+@Serializable
+data class DocRules(val questions: List<Question>, val rules: List<DocRule> = emptyList())
+
 /** Pregunta tal como la propone la IA. [procedure]: es uno de los trámites que permite el formulario. */
 data class RawQuestion(val text: String, val procedure: Boolean)
 
@@ -77,7 +85,20 @@ object Relevance {
     fun quoteInText(quote: String, pdfText: String): Boolean {
         val q = words(quote)
         if (q.size < MIN_QUOTE_WORDS) return false
-        return " ${words(pdfText).joinToString(" ")} ".contains(" ${q.joinToString(" ")} ")
+        val text = words(pdfText)
+        if (" ${text.joinToString(" ")} ".contains(" ${q.joinToString(" ")} ")) return true
+        // Hay PDF que parten las palabras («re presentante», «repre-sentante»): se compara sin espacios,
+        // sin dar por buena una cifra a medias («menores de 2» en «menores de 25»).
+        val wanted = q.joinToString("")
+        val all = text.joinToString("")
+        var at = all.indexOf(wanted)
+        while (at >= 0) {
+            val cutBefore = wanted.first().isDigit() && all.getOrNull(at - 1)?.isDigit() == true
+            val cutAfter = wanted.last().isDigit() && all.getOrNull(at + wanted.length)?.isDigit() == true
+            if (!cutBefore && !cutAfter) return true
+            at = all.indexOf(wanted, at + 1)
+        }
+        return false
     }
 
     /** Lo que propone la IA solo cuenta como «lo dice el PDF» si su frase está de verdad en él. */
@@ -126,6 +147,19 @@ object Relevance {
         field.office -> Need.NOT_NEEDED
         guide == null -> Need.NORMAL
         else -> needOf(field.id, guide, answers)
+    }
+
+    /** Si hay que aportar un documento según las respuestas. Con una sola respuesta en el aire, se sigue pidiendo. */
+    fun docNeed(doc: String, docRules: DocRules?, guide: FormGuide?, answers: Map<String, Answer>): Need {
+        if (docRules == null || guide == null || docRules.questions != guide.questions) return Need.NORMAL
+        val ids = docRules.rules.filter { it.doc == doc }.flatMap { it.anyOf }
+        val known = guide.questions.map { it.id }.toSet()
+        return when {
+            ids.isEmpty() -> Need.NORMAL
+            ids.any { it in known && answers[it] == Answer.YES } -> Need.NEEDED
+            ids.all { it in known && answers[it] == Answer.NO } -> Need.NOT_NEEDED
+            else -> Need.DOUBT
+        }
     }
 
     /** Por qué un campo no hace falta o está en duda, y quién lo dice. null si no hay nada que explicar. */

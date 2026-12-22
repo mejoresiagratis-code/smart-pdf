@@ -112,4 +112,24 @@ class RelevanceTest {
         assertEquals(null, Relevance.explain(f, guide(), mapOf("hijos" to Answer.YES)))
         assertEquals(null, Relevance.explain(field("x"), guide(), emptyMap()))
     }
+
+    @Test fun `la frase vale aunque el PDF parta las palabras, pero no a medias en una cifra`() {
+        val roto = "Rellenar só lo en el caso de ser per-sona distinta. Menores de 25 años"
+        assertTrue(Relevance.quoteInText("Rellenar sólo en el caso de ser persona distinta", roto))
+        assertFalse(Relevance.quoteInText("distinta. Menores de 2", roto))
+    }
+
+    @Test fun `un documento se oculta solo si todas sus preguntas son que no`() {
+        val g = guide()
+        val r = DocRules(g.questions, listOf(DocRule("Libro", listOf("hijos")), DocRule("Certificado", listOf("hijos", "otra")), DocRule("Raro", listOf("hijos", "?"))))
+        fun need(doc: String, vararg a: Pair<String, Answer>) = Relevance.docNeed(doc, r, g, mapOf(*a))
+        assertEquals(Need.NOT_NEEDED, need("Libro", "hijos" to Answer.NO))
+        assertEquals(Need.NEEDED, need("Libro", "hijos" to Answer.YES))
+        assertEquals(Need.DOUBT, need("Libro", "hijos" to Answer.UNKNOWN))
+        assertEquals(Need.DOUBT, need("Certificado", "hijos" to Answer.NO))
+        assertEquals(Need.DOUBT, need("Raro", "hijos" to Answer.NO))
+        assertEquals(Need.NORMAL, need("DNI", "hijos" to Answer.NO))
+        val otras = g.copy(questions = g.questions.take(1))
+        assertEquals(Need.NORMAL, Relevance.docNeed("Libro", r, otras, mapOf("hijos" to Answer.NO)))
+    }
 }

@@ -1,8 +1,12 @@
 package com.mejoresiagratis.smartpdf.ai
 
+import com.mejoresiagratis.smartpdf.core.DocProfile
+import com.mejoresiagratis.smartpdf.core.DocRule
+import com.mejoresiagratis.smartpdf.core.DocRules
 import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormGuide
+import com.mejoresiagratis.smartpdf.core.Question
 import com.mejoresiagratis.smartpdf.core.RawQuestion
 import com.mejoresiagratis.smartpdf.core.RawRule
 import com.mejoresiagratis.smartpdf.core.Relevance
@@ -49,6 +53,27 @@ class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtrac
         )
     }
 
+    /** Qué documentos dependen de las respuestas. Solo se mandan la lista y las preguntas, no el PDF. */
+    suspend fun docRules(profile: DocProfile, questions: List<Question>): DocRules {
+        val docs = profile.requiredDocs
+        val out = proxy.call(
+            task = "guide_doc",
+            system = DOCS_SYSTEM,
+            content = listOf(Block.Text(buildString {
+                append("Formulario: ${profile.title}\n${profile.purpose}\n\nPreguntas:\n")
+                questions.forEachIndexed { i, q -> append("${i + 1}. ${if (q.group.isEmpty()) "" else "Trámite: "}${q.text}\n") }
+                append("\nDocumentos:\n")
+                docs.forEachIndexed { i, d -> append("${i + 1}. ${d.name}. ${d.why}${if (d.mandatory) "" else " (solo en algunos casos)"}\n") }
+            })),
+            schema = DOCS_SCHEMA,
+        )
+        return DocRules(questions, out.list("rules").mapNotNull { r ->
+            val doc = docs.getOrNull(r.i("doc") - 1) ?: return@mapNotNull null
+            // Un número que no existe se conserva: así el documento se sigue pidiendo.
+            DocRule(doc.name, r.ints("only_if").map { questions.getOrNull(it - 1)?.id ?: "?" })
+        }.filter { it.anyOf.isNotEmpty() })
+    }
+
     private fun JsonObject.ints(key: String): List<Int> = (this[key] as? JsonArray).orEmpty()
         .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() }
 
@@ -78,6 +103,21 @@ class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtrac
             que se elige el trámite. Si un campo hace falta en varios casos, ponlos todos en only_if.
             Si no hay nada condicionado, devuelve las dos listas vacías. Escribe en español.
         """.trimIndent()
+
+        private val DOCS_SYSTEM = """
+            Eres un gestor administrativo experto en trámites españoles. Recibes las preguntas que se le hacen a
+            una persona sobre su caso y los documentos que podría tener que aportar con un formulario.
+
+            En rules pon los documentos que SOLO hacen falta si la respuesta a alguna de las preguntas de only_if
+            es «sí» («Libro de familia» si tiene hijos a su cargo). doc y only_if son los números de las listas.
+            Los documentos que no pongas se piden siempre.
+
+            Si un documento sirve también para algo que las preguntas no cubren, no lo pongas. Si sirve para
+            varios casos, pon todas las preguntas en only_if. Ocultar un documento que sí hace falta es un error
+            grave: ante la duda, no lo pongas.
+        """.trimIndent()
+
+        private val DOCS_SCHEMA: JsonObject = obj("rules" to arr(obj("doc" to int(), "only_if" to arr(int()))))
 
         private val SCHEMA: JsonObject = obj(
             "questions" to arr(obj("text" to str(), "procedure" to bool())),

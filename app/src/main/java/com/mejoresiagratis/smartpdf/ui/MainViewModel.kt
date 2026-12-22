@@ -27,6 +27,7 @@ import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Relevance
+import com.mejoresiagratis.smartpdf.core.RuleSource
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SignSpot
 import com.mejoresiagratis.smartpdf.core.SourceDoc
@@ -250,12 +251,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     failedPages = result.failedPages
                     if (schema.labeled || profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 }
-                val pdfText = analysis.words.joinToString(" ") { it.text }
-                schema = Fichas.apply(schema)
+                schema = Fichas.apply(recheck(schema, analysis.text))
                 // Un PDF que se rellenó sin IA tampoco se manda ahora por su cuenta.
                 if (schema.guide == null && useAi && schema.labeled && !schema.withoutAi) {
                     _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
-                    aiGuide(file, schema, pdfText)?.let { g ->
+                    aiGuide(file, schema, analysis.text)?.let { g ->
                         schema = schema.copy(guide = g)
                         withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                     }
@@ -272,6 +272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 persist(session)
                 undo.clear()
                 _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null, undoSteps = 0) }
+                findDocRules()
                 when {
                     failedPages.isNotEmpty() -> say(failedPagesText(failedPages))
                     !useAi && analysis.pagesWithoutText.isNotEmpty() -> say(scannedText(analysis.pagesWithoutText))
@@ -293,6 +294,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             undo.clear()
             // Las fichas mejoran con cada versión: se usa la de ahora, no la que se guardó.
             _state.update { it.copy(session = s.copy(schema = Fichas.apply(s.schema)), screen = Screen.CANVAS, output = null, undoSteps = 0) }
+            findDocRules()
+            recheckGuide(s)
         }
     }
 
@@ -335,10 +338,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var schema = Fichas.apply(labeled)
                 if (schema.guide == null) {
                     _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
-                    schema = schema.copy(guide = aiGuide(file, schema, analysis.words.joinToString(" ") { it.text }))
+                    schema = schema.copy(guide = aiGuide(file, schema, analysis.text))
                 }
                 withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
-                mutate {
+                mutateNow {
                     it.copy(
                         schema = schema,
                         // Con otras preguntas, las respuestas de antes ya no valen.
@@ -347,6 +350,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         spots = signSpots(schema, analysis.spots),
                     )
                 }
+                findDocRules()
             } catch (e: Exception) {
                 aiWorked(false)
                 say("No se pudo etiquetar: ${e.message}")
@@ -364,6 +368,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun aiGuide(file: File, schema: FormSchema, pdfText: String): FormGuide? =
         runCatching { c.guides.build(file, schema.fillable, pdfText) }.getOrNull()
 
+    /** Vuelve a buscar en el PDF las frases que no se encontraron. No llama a la IA. */
+    private fun recheck(schema: FormSchema, pdfText: String): FormSchema =
+        schema.guide?.let { schema.copy(guide = Relevance.verify(it, pdfText)) } ?: schema
+
+    private suspend fun recheckGuide(s: Session) {
+        if (Fichas.find(s.schema.pdfHash) != null || s.schema.guide?.rules.orEmpty().none { it.source == RuleSource.AI }) return
+        val text = withContext(Dispatchers.Default) { runCatching { c.analyzer.analyze(File(s.pdfPath)).text }.getOrNull() } ?: return
+        mutateNow { cur -> if (cur.id == s.id) cur.copy(schema = recheck(cur.schema, text)) else cur }
+    }
+
     /** Para los trámites que se abrieron antes de que la app supiera hacer esto. */
     fun findGuide() {
         if (settings.aiOn) withConsent { doFindGuide() }
@@ -375,18 +389,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
             try {
                 val file = File(s.pdfPath)
-                val words = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }.words
-                val guide = c.guides.build(file, s.schema.fillable, words.joinToString(" ") { it.text })
+                val text = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }.text
+                val guide = c.guides.build(file, s.schema.fillable, text)
                 aiWorked(true)
                 if (guide.questions.isEmpty()) say("Este formulario no dice que haya casillas solo para algunos casos.")
                 mutateNow { if (it.id == s.id) it.copy(schema = it.schema.copy(guide = guide), answers = emptyMap()) else it }
                 rememberSchema()
+                findDocRules()
             } catch (e: Exception) {
                 aiWorked(false)
                 say("No se pudo ver qué casillas hacen falta: ${e.message}")
             } finally {
                 _state.update { it.copy(busy = null) }
             }
+        }
+    }
+
+    /**
+     * Averigua en segundo plano qué documentación depende de las preguntas. Solo con la IA activa y
+     * el aviso aceptado. Si falla, se sigue pidiendo todo y se reintenta al volver a abrir.
+     */
+    private fun findDocRules() {
+        val s = _state.value.session ?: return
+        val questions = s.schema.guide?.questions.orEmpty()
+        val profile = s.schema.profile ?: return
+        if (!settings.aiOn || needsConsent || questions.isEmpty() || profile.requiredDocs.isEmpty()) return
+        if (s.schema.docRules?.questions == questions) return
+        viewModelScope.launch {
+            val rules = runCatching { c.guides.docRules(profile, questions) }.getOrNull() ?: return@launch
+            var saved = false
+            mutateNow { cur ->
+                // Mientras tanto se pudo abrir otro trámite o cambiar las preguntas.
+                if (cur.id != s.id || cur.schema.guide?.questions != questions || cur.schema.profile != profile) cur
+                else { saved = true; cur.copy(schema = cur.schema.copy(docRules = rules)) }
+            }
+            if (saved) rememberSchema()
         }
     }
 
