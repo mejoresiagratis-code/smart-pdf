@@ -61,7 +61,7 @@ class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtrac
             system = DOCS_SYSTEM,
             content = listOf(Block.Text(buildString {
                 append("Formulario: ${profile.title}\n${profile.purpose}\n\nPreguntas:\n")
-                questions.forEachIndexed { i, q -> append("${i + 1}. ${if (q.group.isEmpty()) "" else "Trámite: "}${q.text}\n") }
+                questions.forEachIndexed { i, q -> append("${i + 1}. ${when (q.group) { "" -> ""; FormGuide.PROCEDURE -> "Trámite: "; else -> "${q.group} " }}${q.text}\n") }
                 append("\nDocumentos:\n")
                 docs.forEachIndexed { i, d -> append("${i + 1}. ${d.name}. ${d.why}${if (d.mandatory) "" else " (solo en algunos casos)"}\n") }
             })),

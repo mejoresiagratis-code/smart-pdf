@@ -12,10 +12,14 @@ import com.mejoresiagratis.smartpdf.core.Normalize
 import com.mejoresiagratis.smartpdf.core.PageGeom
 import com.mejoresiagratis.smartpdf.core.PageSize
 import com.mejoresiagratis.smartpdf.core.SignSpot
+import com.mejoresiagratis.smartpdf.core.SignSpots
+import com.mejoresiagratis.smartpdf.core.Printed
 import com.mejoresiagratis.smartpdf.core.SignCues
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.SpotSource
+import com.mejoresiagratis.smartpdf.core.TextRepair
 import com.tom_roush.pdfbox.contentstream.PDFGraphicsStreamEngine
+import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
@@ -30,6 +34,7 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import java.io.File
 import java.security.MessageDigest
+import java.util.IdentityHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -39,6 +44,8 @@ data class Word(val page: Int, val text: String, val x: Float, val y: Float, val
     val right get() = x + w
     val bottom get() = y + h
     val cy get() = y + h / 2f
+    /** Falso si está en una fuente que no se puede leer: ocupa sitio, pero no se sabe qué dice. */
+    val readable get() = TextRepair.UNKNOWN !in text
 }
 
 data class Analysis(
@@ -54,7 +61,9 @@ data class Analysis(
      * frase puede quedar entera solo en uno de los dos.
      */
     val text: String = "",
-)
+) {
+    val printed: List<Printed> get() = words.map { Printed(it.text, Box(it.page, it.x, it.y, it.w, it.h)) }
+}
 
 /**
  * Lee cualquier PDF y propone qué hay que rellenar **sin IA**: las posiciones salen siempre del
@@ -74,7 +83,8 @@ class PdfAnalyzer {
             if (encrypted) runCatching { doc.isAllSecurityToBeRemoved = true }
             val pages = doc.pages.toList()
             val geoms = pages.map { geomOf(it) }
-            val words = extractWords(doc)
+            val fixes = fontFixes(doc)
+            val words = extractWords(doc, fixes)
             val byPage = words.groupBy { it.page }
             val acro = doc.documentCatalog.acroForm
             val isXfa = acro?.cosObject?.getDictionaryObject(COSName.getPDFName("XFA")) != null
@@ -91,7 +101,7 @@ class PdfAnalyzer {
                 val pw = byPage[p].orEmpty()
                 val g = geoms[p]
                 val vec = runCatching { VectorScan(pages[p], g, p).also { it.processPage(pages[p]) } }.getOrNull()
-                val cues = signatureCues(p, pw, vec?.lines.orEmpty(), g)
+                val cues = signatureCues(p, pw, fields, vec?.rects.orEmpty(), g)
                 for (c in cues) if (spots.none { overlaps(it.box, c.box, 0.3f) }) spots += c
 
                 val pageHasAcroFields = fields.any { it.box.page == p && it.source == FieldSource.ACROFORM }
@@ -127,7 +137,7 @@ class PdfAnalyzer {
                 isXfa = isXfa,
                 encrypted = encrypted,
                 text = words.joinToString(" ") { it.text } + "\n\n" +
-                    runCatching { PDFTextStripper().apply { setSortByPosition(false) }.getText(doc) }.getOrDefault(""),
+                    runCatching { ReadableStripper(fixes).apply { setSortByPosition(false) }.getText(doc) }.getOrDefault(""),
             )
         }
     }
@@ -141,9 +151,37 @@ class PdfAnalyzer {
         return PageGeom(cb.lowerLeftX, cb.lowerLeftY, cb.width, cb.height, page.rotation)
     }
 
-    private fun extractWords(doc: PDDocument): List<Word> {
+    /** Lee el texto cambiando antes el de las fuentes que llevan mal la tabla de letras ([TextRepair]). */
+    private open class ReadableStripper(private val fixes: Map<COSBase, (String) -> String>) : PDFTextStripper() {
+        override fun processTextPosition(text: TextPosition) {
+            val fix = fixes[text.font.cosObject]
+            // Hay que cambiarlo aquí: después, PDFBox junta algunos símbolos con la letra de al lado como si fueran tildes.
+            super.processTextPosition(if (fix == null) text else text.reading(fix(text.unicode ?: "")))
+        }
+
+        private fun TextPosition.reading(s: String) = TextPosition(
+            rotation, pageWidth, pageHeight, textMatrix, endX, endY, height, individualWidths.sum(), widthOfSpace,
+            s, characterCodes, font, fontSize, fontSizeInPt.toInt(),
+        )
+    }
+
+    /** Las fuentes cuyo texto no se entiende, y cómo leerlas. Casi siempre, ninguna. */
+    private fun fontFixes(doc: PDDocument): Map<COSBase, (String) -> String> {
+        val samples = IdentityHashMap<COSBase, StringBuilder>()
+        val reader = object : PDFTextStripper() {
+            override fun processTextPosition(text: TextPosition) {
+                samples.getOrPut(text.font.cosObject) { StringBuilder() }.append(text.unicode ?: "")
+            }
+        }
+        runCatching { reader.getText(doc) }
+        val out = IdentityHashMap<COSBase, (String) -> String>()
+        for ((font, sample) in samples) TextRepair.fixFor(sample.toString())?.let { out[font] = it }
+        return out
+    }
+
+    private fun extractWords(doc: PDDocument, fixes: Map<COSBase, (String) -> String>): List<Word> {
         val out = mutableListOf<Word>()
-        val stripper = object : PDFTextStripper() {
+        val stripper = object : ReadableStripper(fixes) {
             override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
                 val tps = textPositions ?: return
                 val page = currentPageNo - 1
@@ -228,8 +266,7 @@ class PdfAnalyzer {
                         options = runCatching { field.optionsDisplayValues }.getOrNull().orEmpty(),
                     )
                     is PDTextField -> {
-                        val looksLikeSignature = SIG_NAME.containsMatchIn(Normalize.stripAccents(name.lowercase()))
-                        if (looksLikeSignature) {
+                        if (SignSpots.isSignatureBox(name, box)) {
                             spots += SignSpot("", box, SpotKind.SIGNATURE, SpotSource.ACROFORM_SIG, "Campo «$name»", 0.8f)
                             null
                         } else base.copy(
@@ -329,6 +366,7 @@ class PdfAnalyzer {
             val b = Box(page, w.x, w.y, max(w.w, 8f), max(w.h, 8f))
             if (free(b)) out += FormField("", b, FieldType.CHECKBOX, source = FieldSource.DETECTED, confidence = 0.75f)
         }
+        val boxes = out.map { it.box }
         // c) Rayas «____» y puntos «.....» en el texto
         for (w in words) {
             val t = w.text
@@ -336,6 +374,8 @@ class PdfAnalyzer {
             if (fillerRun >= 3 && fillerRun >= t.length * 0.8f) {
                 val toTheRight = words.filter { abs(it.cy - w.cy) < 5f && it.x >= w.right - 1f }.map { it.text }
                 if (Fillers.isIndexLeader(t, toTheRight)) continue
+                // Los puntos que terminan en una casilla solo guían la vista hasta ella («Hijos ........ ☐»)
+                if ('…' in t && boxes.any { abs(it.cy - w.cy) < 9f && it.x - w.right in -2f..16f }) continue
                 val b = Box(page, w.x, w.bottom - 15f, w.w, 15f)
                 if (b.w >= 18f && free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.8f)
             }
@@ -370,37 +410,24 @@ class PdfAnalyzer {
     // Huecos de firma por texto
     // ------------------------------------------------------------------------------------
 
-    private fun signatureCues(page: Int, words: List<Word>, lines: List<Box>, g: PageGeom): List<SignSpot> {
+    private fun signatureCues(page: Int, words: List<Word>, fields: List<FormField>, frames: List<Box>, g: PageGeom): List<SignSpot> {
         val out = mutableListOf<SignSpot>()
-        val tw = words.map { SignCues.TextWord(it.text, it.x, it.y, it.w, it.h) }
-        val byText = tw.zip(words).toMap()
-        // Solo etiquetas («Firma:», «Fdo.», «Firma del solicitante»), nunca «firma» dentro de un párrafo.
-        val labels = SignCues.lines(tw).flatMap { line ->
-            line.indices.filter { i -> SignCues.isLabel(line, i) { it in SIG_WORDS } }.map { i -> line to i }
-        }
-        for ((lineWords, li) in labels) {
-            val w = byText.getValue(lineWords[li])
-            val i = words.indexOf(w)
-            // ¿Hay una raya cerca (a la derecha en la misma línea o justo debajo)?
-            val line = lines.filter { l ->
-                (abs(l.y - w.bottom) < 14f && l.x >= w.x - 10f && l.x - w.right < 120f) ||
-                    (l.y > w.bottom && l.y - w.bottom < 70f && l.x < w.right + 60f && l.right > w.x - 60f)
-            }.minByOrNull { abs(it.y - w.bottom) + abs(it.x - w.x) / 3f }
-            val box = if (line != null) {
-                val wdt = min(line.w, 220f).coerceAtLeast(120f)
-                Box(page, line.x, line.y - 46f, wdt, 46f)
-            } else {
-                Box(page, (w.x - 10f).coerceAtLeast(10f), w.bottom + 4f, 180f, 52f)
-            }
-            val clamped = box.copy(
-                x = box.x.coerceIn(0f, max(0f, g.displayW - box.w)),
-                y = box.y.coerceIn(0f, max(0f, g.displayH - box.h)),
-            )
-            val label = listOfNotNull(w.text, words.getOrNull(i + 1)?.text, words.getOrNull(i + 2)?.text)
-                .joinToString(" ").take(40)
-            if (out.none { overlaps(it.box, clamped, 0.2f) }) {
-                out += SignSpot("", clamped, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, label, if (line != null) 0.75f else 0.55f)
-            }
+        // Sin las palabras escritas de lado («Firma (9)» en el margen): solo dan nombre al apartado.
+        val level = words.filter { it.readable && (it.text.length < 3 || it.w >= it.text.length * it.h * 0.35f) }
+        val tw = level.map { SignCues.TextWord(it.text, it.x, it.y, it.w, it.h) }
+        val taken = words.map { Box(page, it.x, it.y, it.w, it.h) } + fields.map { it.box }.filter { it.page == page }
+        val size = PageSize(g.displayW, g.displayH)
+        val labels = SignCues.labels(tw) { it in SIG_WORDS }
+        val (names, titles) = labels.partition { it.isName }
+        for (l in titles + names) {
+            val box = Box(page, l.x, l.y, l.right - l.x, l.bottom - l.y)
+            // «Firma del solicitante» y, más abajo, «Fdo.:» son la misma firma.
+            val same = l.isName && titles.any { t -> l.y > t.y && l.y - t.bottom < 120f && l.x < t.x + 120f && l.right > t.x - 20f }
+            if (same) continue
+            val free = SignSpots.freeBox(box, above = l.isName, taken + out.map { it.box }, size, frames) ?: continue
+            val reach = if (l.isName) 120f else 60f
+            val heading = level.filter { it.bottom <= l.y && l.y - it.bottom < reach && it.x < l.x + 130f && it.right > l.x - 20f }.joinToString(" ") { it.text }
+            out += SignSpot("", free, SpotKind.SIGNATURE, SpotSource.TEXT_CUE, l.text.take(80), 0.7f, other = SignSpots.isOther(l.text, heading))
         }
         // Cierre de contrato: «… en prueba de conformidad, firman…» y una columna por parte.
         for (b in SignCues.conformitySpots(page, tw, g.displayW, g.displayH)) {
@@ -413,7 +440,8 @@ class PdfAnalyzer {
     // Utilidades
     // ------------------------------------------------------------------------------------
 
-    private fun nearbyText(b: Box, words: List<Word>): String {
+    private fun nearbyText(b: Box, allWords: List<Word>): String {
+        val words = allWords.filter { it.readable }
         val left = words.filter { w -> abs(w.cy - b.cy) < max(6f, b.h / 2f) && w.right <= b.x + 3f && b.x - w.right < 220f && w.text.none { it in FILLER_CHARS } }
             .sortedBy { it.x }.takeLast(7).joinToString(" ") { it.text }
         val above = words.filter { w -> w.bottom in (b.y - 26f)..(b.y + 2f) && w.x < b.right && w.right > b.x - 10f && w.text.none { it in FILLER_CHARS } }
@@ -447,7 +475,6 @@ class PdfAnalyzer {
         const val FILLER_CHARS = Fillers.CHARS
         const val BOX_CHARS = "☐□❏❑▢◻"
         private val SIG_WORDS = setOf("firma", "firmas", "fdo", "fdo.", "firmado", "signature", "signed", "firma:", "rubrica")
-        private val SIG_NAME = Regex("firma|signat|\\bfdo\\b|rubrica")
 
         fun overlaps(a: Box, b: Box, minIou: Float): Boolean {
             if (a.page != b.page) return false

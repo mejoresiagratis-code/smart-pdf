@@ -143,9 +143,10 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (free.isNotEmpty()) {
+                        val mine = free.count { !it.other }
+                        if (mine > 0) {
                             TonalButton(
-                                text = if (free.size == 1) "Firmar el hueco" else "Firmar los ${free.size}",
+                                text = if (mine == 1) "Firmar el hueco" else "Firmar los $mine",
                                 onClick = { if (state.signature == null) capture = false else vm.signAllSpots() },
                             )
                         }
@@ -184,7 +185,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                 FilterChip(mode == SpotKind.INITIALS, { mode = SpotKind.INITIALS; if (state.initials == null) capture = true }, { Text("Iniciales") })
                 FilterChip(mode == SpotKind.DATE, { mode = SpotKind.DATE }, { Text("Fecha") })
                 if (s.spots.isNotEmpty()) {
-                    FilterChip(showSpots, { showSpots = !showSpots }, { Text("Detectar huecos de firma (${s.spots.size})") })
+                    FilterChip(showSpots, { showSpots = !showSpots }, { Text("Detectar huecos de firma (${s.spots.count { !it.other }})") })
                 }
             }
             Text(
@@ -222,8 +223,8 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                 free.filter { it.box.page == m.page }.forEach { sp ->
                     Box(
                         Modifier.boxAt(m, sp.box, minDp = 24f)
-                            .background(AiAmber.copy(alpha = 0.18f), RoundedCornerShape(3.dp))
-                            .border(1.5.dp, Review, RoundedCornerShape(3.dp))
+                            .background((if (sp.other) MaterialTheme.colorScheme.outline else AiAmber).copy(alpha = 0.18f), RoundedCornerShape(3.dp))
+                            .border(1.5.dp, if (sp.other) MaterialTheme.colorScheme.outline else Review, RoundedCornerShape(3.dp))
                             .clickable {
                                 if (needSignatureFor(sp.kind)) capture = sp.kind == SpotKind.INITIALS
                                 else vm.addPlacement(sp.box, sp.kind)
@@ -231,7 +232,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            when (sp.kind) { SpotKind.SIGNATURE -> "Firma aquí"; SpotKind.INITIALS -> "Iniciales"; SpotKind.DATE -> "Fecha" },
+                            when (sp.kind) { SpotKind.SIGNATURE -> if (sp.other) "Firma otra persona" else "Firma aquí"; SpotKind.INITIALS -> "Iniciales"; SpotKind.DATE -> "Fecha" },
                             fontSize = 10.sp, color = SealInk, fontWeight = FontWeight.SemiBold,
                         )
                     }

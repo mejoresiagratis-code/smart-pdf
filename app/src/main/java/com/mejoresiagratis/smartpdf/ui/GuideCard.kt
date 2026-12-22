@@ -30,7 +30,7 @@ import com.mejoresiagratis.smartpdf.core.RuleSource
 /** En el lienzo: qué trámite se ha elegido y cuántas casillas quedan fuera. Se toca para contestar. */
 @Composable
 fun GuideCard(guide: FormGuide, answers: Map<String, Answer>, skipped: Int, doubts: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    val chosen = guide.questions.firstOrNull { it.group.isNotEmpty() && answers[it.id] == Answer.YES }
+    val chosen = guide.questions.firstOrNull { it.group == FormGuide.PROCEDURE && answers[it.id] == Answer.YES }
     val left = openQuestions(guide, answers)
     Card(
         onClick = onOpen,
@@ -84,10 +84,13 @@ fun GuideSheet(
             action = { BetaTag() },
         )
         if (guide.rules.any { it.source == RuleSource.AI }) {
-            Notice("Una parte no se ha podido comprobar en el PDF. También sale en gris: míralo antes de presentarlo.")
+            Notice(
+                if (guide.unreadable) "El texto de este PDF no se puede leer, así que no se ha podido comprobar lo que propone la IA. También sale en gris: míralo antes de presentarlo."
+                else "Una parte no se ha podido comprobar en el PDF. También sale en gris: míralo antes de presentarlo."
+            )
         }
-        guide.questions.filter { it.group.isNotEmpty() }.groupBy { it.group }.values.forEach { options ->
-            Text("¿Qué trámite vas a hacer?", style = MaterialTheme.typography.titleSmall)
+        guide.questions.filter { it.group.isNotEmpty() }.groupBy { it.group }.forEach { (group, options) ->
+            Text(if (group == FormGuide.PROCEDURE) "¿Qué trámite vas a hacer?" else group, style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { q ->
                     val yes = answers[q.id] == Answer.YES

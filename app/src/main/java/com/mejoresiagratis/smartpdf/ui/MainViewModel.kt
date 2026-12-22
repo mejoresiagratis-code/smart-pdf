@@ -28,13 +28,14 @@ import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Relevance
-import com.mejoresiagratis.smartpdf.core.RuleSource
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SignSpot
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.ValueStatus
 import com.mejoresiagratis.smartpdf.core.counted
+import com.mejoresiagratis.smartpdf.core.TextRepair
+import com.mejoresiagratis.smartpdf.core.SignSpots
 import com.mejoresiagratis.smartpdf.data.AiMode
 import com.mejoresiagratis.smartpdf.sign.SignatureData
 import kotlinx.coroutines.Dispatchers
@@ -220,7 +221,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var schema = analysis.schema
                 var failedPages = emptySet<Int>()
                 val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(schema.pdfHash) }
-                val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
+                val context = analysis.words.filter { it.page == 0 && it.readable }.take(60).joinToString(" ") { it.text }
                 val useAi = settings.aiOn
                 if (cached != null && cached.labeled) {
                     schema = cached
@@ -252,7 +253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     failedPages = result.failedPages
                     if (schema.labeled || profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 }
-                schema = Fichas.apply(recheck(schema, analysis.text))
+                schema = Fichas.apply(recheck(schema, analysis.text), analysis.printed)
                 // Un PDF que se rellenó sin IA tampoco se manda ahora por su cuenta.
                 if (schema.guide == null && useAi && schema.labeled && !schema.withoutAi) {
                     _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
@@ -277,6 +278,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 when {
                     failedPages.isNotEmpty() -> say(failedPagesText(failedPages))
                     !useAi && analysis.pagesWithoutText.isNotEmpty() -> say(scannedText(analysis.pagesWithoutText))
+                    !useAi && analysis.words.isNotEmpty() && !TextRepair.legible(analysis.text) ->
+                        say("El texto de este PDF no se puede leer, así que los campos salen sin nombre. Tócalos para rellenarlos, o usa la IA, que lo lee como imagen.")
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
                     schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
                     !useAi && schema.guide == null -> say("No conozco este formulario, así que no sé qué casillas te tocan: rellena las que necesites.")
@@ -296,7 +299,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Las fichas mejoran con cada versión: se usa la de ahora, no la que se guardó.
             _state.update { it.copy(session = s.copy(schema = Fichas.apply(s.schema)), screen = Screen.CANVAS, output = null, undoSteps = 0) }
             findDocRules()
-            recheckGuide(s)
+            refreshFromPdf(s)
         }
     }
 
@@ -321,7 +324,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val file = File(s.pdfPath)
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
                 val keepUser = s.schema.fields.filter { it.source == FieldSource.USER }
-                val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
+                val context = analysis.words.filter { it.page == 0 && it.readable }.take(60).joinToString(" ") { it.text }
                 val result = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
                     _state.update { st -> st.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                 }
@@ -336,7 +339,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     profile = profile,
                 )
                 if (failed.isNotEmpty()) say(failedPagesText(failed))
-                var schema = Fichas.apply(labeled)
+                var schema = Fichas.apply(labeled, analysis.printed)
                 if (schema.guide == null) {
                     _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
                     schema = schema.copy(guide = aiGuide(file, schema, analysis.text))
@@ -373,10 +376,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun recheck(schema: FormSchema, pdfText: String): FormSchema =
         schema.guide?.let { schema.copy(guide = Relevance.verify(it, pdfText)) } ?: schema
 
-    private suspend fun recheckGuide(s: Session) {
-        if (Fichas.find(s.schema.pdfHash) != null || s.schema.guide?.rules.orEmpty().none { it.source == RuleSource.AI }) return
-        val text = withContext(Dispatchers.Default) { runCatching { c.analyzer.analyze(File(s.pdfPath)).text }.getOrNull() } ?: return
-        mutateNow { cur -> if (cur.id == s.id) cur.copy(schema = recheck(cur.schema, text)) else cur }
+    /**
+     * Pone al día un trámite guardado con lo que esta versión lee mejor del PDF: las frases, los huecos
+     * de firma y, si no tenía preguntas, la ficha. No llama a la IA ni toca lo que se ha rellenado.
+     */
+    private suspend fun refreshFromPdf(s: Session) {
+        val analysis = withContext(Dispatchers.Default) { runCatching { c.analyzer.analyze(File(s.pdfPath)) }.getOrNull() } ?: return
+        mutateNow { cur ->
+            if (cur.id != s.id) return@mutateNow cur
+            val schema = when {
+                Fichas.find(cur.schema.pdfHash) != null -> cur.schema
+                cur.schema.guide == null -> Fichas.apply(cur.schema, analysis.printed)
+                else -> recheck(cur.schema, analysis.text)
+            }
+            cur.copy(schema = schema, spots = signSpots(schema, analysis.spots))
+        }
     }
 
     /** Para los trámites que se abrieron antes de que la app supiera hacer esto. */
@@ -459,9 +473,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Huecos de firma: los del PDF, los que ve la IA y, si falta, uno junto a cada fecha de firma. */
     private fun signSpots(schema: FormSchema, fromPdf: List<SignSpot>): List<SignSpot> {
-        val all = fromPdf.toMutableList()
-        for (sp in schema.aiSpots) if (all.none { PdfOverlap.near(it.box, sp.box) }) all += sp
-        return all + FormSmarts.signSpotsNearDates(schema.fillable, all, schema.pageSizes)
+        val all = SignSpots.clean(fromPdf + schema.aiSpots, schema.visible)
+        return SignSpots.clean(all + FormSmarts.signSpotsNearDates(schema.fillable, all, schema.pageSizes), schema.visible)
     }
 
     private fun today(): FormSmarts.Ymd {
@@ -678,11 +691,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mutate { s -> s.copy(placements = s.placements + Placement("p" + UUID.randomUUID().toString().take(6), box, kind, text)) }
     }
 
-    /** «Firmar en todos»: una firma en cada hueco sugerido que no tenga ya una. */
+    /** «Firmar en todos»: una firma en cada hueco sugerido que no tenga ya una y no sea de otra persona. */
     fun signAllSpots() {
         pushUndo()
         mutate { s ->
-            val add = s.spots.filter { sp -> s.placements.none { PdfOverlap.near(it.box, sp.box) } }.map { sp ->
+            val add = s.spots.filter { sp -> !sp.other && s.placements.none { PdfOverlap.near(it.box, sp.box) } }.map { sp ->
                 val text = if (sp.kind == SpotKind.DATE) SimpleDateFormat("dd/MM/yyyy", Locale("es", "ES")).format(Date()) else ""
                 Placement("p" + UUID.randomUUID().toString().take(6), sp.box, sp.kind, text)
             }
