@@ -75,8 +75,27 @@ private val STEPS = listOf(
     ),
 )
 
+/** Los mismos pasos sin IA: no se piden documentos, porque nadie los leería. */
+private val STEPS_MANUAL = listOf(
+    STEPS[0].copy(text = "Un formulario oficial o un contrato. La app marca los huecos que encuentra. Si el PDF es un escaneo, los añades tú manteniendo pulsado."),
+    STEPS[2].copy(
+        title = "Rellena sobre el propio PDF",
+        text = "Toca un hueco y escribe el dato. La app comprueba DNI, NIE, CIF, IBAN y fechas. Mantén pulsado donde falte un hueco para añadirlo.",
+    ),
+    STEPS[3],
+    STEPS[4],
+)
+
+private val TIPS_MANUAL = listOf(
+    "Estás sin IA" to "Nada sale de tu móvil. Puedes activarla cuando quieras en Ajustes, con tu propia clave.",
+    "Nombres raros" to "Sin IA, el nombre de un hueco sale del texto que tiene al lado. Cámbialo en su ficha, con «Editar qué es».",
+    "Firma sin hueco" to "No hace falta que el PDF tenga sitio para la firma: mantén pulsado donde quieras ponerla.",
+    "Documentos" to "Puedes adjuntar tus documentos para consultarlos mientras escribes. No se envían a nadie.",
+)
+
 private val TIPS = listOf(
     "Clave de la API" to "En Ajustes (rueda de arriba) eliges la IA (Claude, ChatGPT o Grok) y pegas su clave. Se guarda cifrada en el móvil y la app habla directamente con ella.",
+    "Trabajar sin IA" to "En Ajustes puedes apagarla. La app sigue detectando huecos y firmando, pero los datos los escribes tú.",
     "Datos en ámbar" to "Son propuestas de la IA o datos que no cuadran entre documentos. Revísalos antes de firmar.",
     "Faltan huecos" to "Usa «Volver a leer los campos con IA» en el menú ⋮ del PDF, o mantén pulsado sobre la página para añadir uno a mano.",
     "Firma sin hueco" to "No hace falta que el PDF tenga sitio para la firma: mantén pulsado donde quieras ponerla.",
@@ -85,19 +104,19 @@ private val TIPS = listOf(
 
 /** Guía de bienvenida (primer arranque, paso a paso) o ficha de ayuda (todo en una página). */
 @Composable
-fun GuideScreen(guide: Guide, onClose: () -> Unit) {
+fun GuideScreen(guide: Guide, withAi: Boolean, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     when (guide) {
-        Guide.WELCOME -> WelcomeGuide(onClose)
-        Guide.HELP -> HelpSheet(onClose)
+        Guide.WELCOME -> WelcomeGuide(if (withAi) STEPS else STEPS_MANUAL, onClose)
+        Guide.HELP -> HelpSheet(if (withAi) STEPS else STEPS_MANUAL, if (withAi) TIPS else TIPS_MANUAL, onClose)
     }
 }
 
 @Composable
-private fun WelcomeGuide(onClose: () -> Unit) {
+private fun WelcomeGuide(steps: List<GuideStep>, onClose: () -> Unit) {
     var i by rememberSaveable { mutableIntStateOf(0) }
-    val step = STEPS[i]
-    val last = i == STEPS.lastIndex
+    val step = steps[i]
+    val last = i == steps.lastIndex
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -119,7 +138,7 @@ private fun WelcomeGuide(onClose: () -> Unit) {
             )
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                STEPS.indices.forEach { n ->
+                steps.indices.forEach { n ->
                     Box(
                         Modifier.size(8.dp).background(
                             if (n == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
@@ -140,7 +159,7 @@ private fun WelcomeGuide(onClose: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HelpSheet(onClose: () -> Unit) {
+private fun HelpSheet(steps: List<GuideStep>, tips: List<Pair<String, String>>, onClose: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -154,7 +173,7 @@ private fun HelpSheet(onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Cómo funciona", style = MaterialTheme.typography.titleMedium)
-            STEPS.forEachIndexed { n, step ->
+            steps.forEachIndexed { n, step ->
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Image(painterResource(step.image), null, Modifier.size(width = 96.dp, height = 72.dp))
@@ -170,7 +189,7 @@ private fun HelpSheet(onClose: () -> Unit) {
             Text("Consejos", style = MaterialTheme.typography.titleMedium)
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                 Column(Modifier.padding(16.dp)) {
-                    TIPS.forEachIndexed { n, (title, text) ->
+                    tips.forEachIndexed { n, (title, text) ->
                         if (n > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp))
                         Text(title, style = MaterialTheme.typography.labelLarge)
                         Text(text, style = MaterialTheme.typography.bodySmall)

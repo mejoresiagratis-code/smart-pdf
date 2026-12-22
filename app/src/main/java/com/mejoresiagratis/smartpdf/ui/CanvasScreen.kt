@@ -1,5 +1,7 @@
 package com.mejoresiagratis.smartpdf.ui
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,7 +37,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -74,6 +76,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,8 +89,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import com.mejoresiagratis.smartpdf.core.Box as PdfBox
 import com.mejoresiagratis.smartpdf.core.Candidate
+import com.mejoresiagratis.smartpdf.core.DocKind
+import com.mejoresiagratis.smartpdf.core.DocKinds
 import com.mejoresiagratis.smartpdf.core.DocStatus
 import com.mejoresiagratis.smartpdf.core.FieldSource
 import com.mejoresiagratis.smartpdf.core.FieldType
@@ -96,6 +103,7 @@ import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSmarts
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Normalize
+import com.mejoresiagratis.smartpdf.core.RequiredDoc
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.ValueStatus
@@ -143,13 +151,31 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
+    var showSettings by remember { mutableStateOf(false) }
+    // Qué se está añadiendo. Sobrevive a que Android cierre la app con el selector de ficheros abierto.
+    var docKind by rememberSaveable { mutableStateOf(DocKind.OTHER) }
+    var docNeed by rememberSaveable { mutableStateOf("") }
+    /** Tipos entre los que hay que elegir antes de abrir el selector de ficheros; null = no se pregunta. */
+    var kindOptions by remember { mutableStateOf<List<DocKind>?>(null) }
+    /** Documento ya añadido cuyo tipo se está corrigiendo. */
+    var fixingDoc by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    val withAi = state.ai == AiStatus.ON || state.ai == AiStatus.FAILING
+
     val pickDocs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
-        vm.addDocs(uris)
+        vm.addDocs(uris, docKind, docNeed)
         if (uris.isNotEmpty()) showDocs = true
     }
-    fun launchDocs() {
-        if (!vm.settings.consentAccepted) showConsent = true
+    fun launchDocs(kind: DocKind) {
+        docKind = kind
+        if (vm.needsConsent) showConsent = true
         else pickDocs.launch(arrayOf("application/pdf", "image/*"))
+    }
+    /** Primero qué documento es; después, el fichero. */
+    fun askDocs(need: RequiredDoc? = null) {
+        docNeed = need?.name.orEmpty()
+        val options = need?.let { DocKinds.optionsFor(it, s.idKind) } ?: DocKind.entries.toList()
+        if (options.size == 1) launchDocs(options.first()) else kindOptions = options
     }
 
     val values = fields.associate { it.id to MainViewModel.valueOf(s, it.id) }
@@ -177,8 +203,8 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Volver a leer los campos con IA") }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
-                                onClick = { menu = false; vm.relabel() })
+                            DropdownMenuItem(text = { Text(if (withAi) "Volver a leer los campos con IA" else "Activar la IA") }, leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                                onClick = { menu = false; if (withAi) vm.relabel() else showSettings = true })
                         }
                     }
                 },
@@ -194,14 +220,14 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TonalButton(
-                            text = if (s.docs.isEmpty()) "Documentos" else "Docs · ${s.docs.size}",
+                            text = if (s.docs.isEmpty()) "Docs" else "Docs · ${s.docs.size}",
                             icon = Icons.Default.Description,
-                            onClick = { if (s.docs.isEmpty()) launchDocs() else showDocs = true },
+                            onClick = { if (s.docs.isEmpty()) askDocs() else showDocs = true },
                         )
                         if (pending.isNotEmpty()) {
                             PrimaryButton(
                                 text = "Revisar (${pending.size})",
-                                trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
+                                compact = true,
                                 onClick = { nextPending() },
                                 modifier = Modifier.weight(1f),
                             )
@@ -221,8 +247,9 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                 Column {
                     if (fields.isNotEmpty()) {
                         val review = pending.count { values.getValue(it.id).status != ValueStatus.EMPTY }
-                        ProgressSummary(ready, review, pending.size - review, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp))
+                        ProgressSummary(ready, review, pending.size - review, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp))
                     }
+                    AiStatusChip(state.ai, vm.aiName, onClick = { showSettings = true }, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
@@ -237,11 +264,21 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
             }
+            // Se abrió sin IA (o falló) y ahora está activada: se ofrece leerlo, sin hacerlo por su cuenta.
+            if (withAi && state.busy == null && fields.isNotEmpty() && (!s.schema.labeled || s.schema.withoutAi)) {
+                TonalButton(
+                    "Leer este PDF con ${vm.aiName}", icon = Icons.Default.AutoAwesome, onClick = { vm.relabel() },
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                )
+            }
             s.schema.profile?.let { profile ->
                 ProfileCard(
                     profile = profile,
                     docs = s.docs,
-                    onAddDocs = { launchDocs() },
+                    idKind = s.idKind,
+                    onIdKind = { vm.setIdKind(it) },
+                    onAddFor = { askDocs(it) },
+                    onAddDocs = { askDocs() },
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                 )
             }
@@ -255,8 +292,8 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         Image(painterResource(R.drawable.ilus_no_fields), null, Modifier.size(width = 88.dp, height = 66.dp))
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno, " +
-                                "o usa «Volver a leer los campos con IA» en el menú ⋮.",
+                            "No he encontrado huecos en este PDF. Mantén pulsado sobre la página para añadir uno" +
+                                if (withAi) ", o usa «Volver a leer los campos con IA» en el menú ⋮." else ".",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -291,6 +328,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                 field = sel,
                 value = values.getValue(sel.id),
                 session = s,
+                withAi = withAi,
                 onSaveField = { vm.updateField(it) },
                 onValue = { vm.setValue(sel, it) },
                 onPick = { vm.pickCandidate(sel, it) },
@@ -302,9 +340,36 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
 
     if (showDocs) {
         ModalBottomSheet(onDismissRequest = { showDocs = false }) {
-            DocsTray(s.docs, onAdd = { launchDocs() }, onRetry = { vm.retryDoc(it) }, onRemove = { vm.removeDoc(it) })
+            DocsTray(
+                s.docs, withAi,
+                onAdd = { showDocs = false; askDocs() },
+                onOpen = { openDoc(ctx, it) },
+                onKind = { fixingDoc = it },
+                onRetry = { vm.retryDoc(it) },
+                onRemove = { vm.removeDoc(it) },
+            )
         }
     }
+
+    kindOptions?.let { options ->
+        ModalBottomSheet(onDismissRequest = { kindOptions = null }) {
+            DocKindSheet(if (docNeed.isBlank()) "¿Qué documento vas a añadir?" else docNeed, options, onPick = { kind ->
+                kindOptions = null
+                // Si es tu propio documento, lo que elijas aquí vale también para el resto de la lista.
+                val need = s.schema.profile?.requiredDocs?.firstOrNull { it.name == docNeed }
+                if (need != null && kind in DocKinds.IDS && DocKinds.isOwnId(need)) vm.setIdKind(kind)
+                launchDocs(kind)
+            })
+        }
+    }
+
+    fixingDoc?.let { id ->
+        ModalBottomSheet(onDismissRequest = { fixingDoc = null }) {
+            DocKindSheet("¿Qué documento es?", DocKind.entries, onPick = { vm.setDocKind(id, it); fixingDoc = null })
+        }
+    }
+
+    if (showSettings) SettingsDialog(vm) { showSettings = false }
 
     if (showList) {
         ModalBottomSheet(onDismissRequest = { showList = false }) {
@@ -363,6 +428,7 @@ private fun FieldSheet(
     field: FormField,
     value: FieldValue,
     session: Session,
+    withAi: Boolean,
     onSaveField: (FormField) -> Unit,
     onValue: (String) -> Unit,
     onPick: (Candidate) -> Unit,
@@ -489,7 +555,7 @@ private fun FieldSheet(
             SectionLabel("Encontrado en tus documentos")
             val isBox = field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO
             value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, isBox = isBox, onPick = { onPick(c) }) }
-        } else if (session.docs.isEmpty()) {
+        } else if (withAi && session.docs.isEmpty()) {
             Notice("Añade documentos (DNI, recibos, escrituras…) y la IA buscará este dato.", warn = false)
         }
         if (field.nearbyText.isNotBlank()) {
@@ -545,34 +611,58 @@ private fun CandidateRow(c: Candidate, chosen: Boolean, isBox: Boolean, onPick: 
 }
 
 @Composable
-private fun DocsTray(docs: List<SourceDoc>, onAdd: () -> Unit, onRetry: (String) -> Unit, onRemove: (String) -> Unit) {
+private fun DocsTray(
+    docs: List<SourceDoc>,
+    withAi: Boolean,
+    onAdd: () -> Unit,
+    onOpen: (SourceDoc) -> Unit,
+    onKind: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding()) {
-        SheetTitle("Documentos", "La IA busca en cada uno los datos del formulario y los cruza entre sí.")
+        SheetTitle(
+            "Documentos",
+            if (withAi) "La IA busca en cada uno los datos del formulario y los cruza entre sí."
+            else "Sin IA nadie los lee: tócalos para consultarlos mientras escribes.",
+        )
         Spacer(Modifier.height(12.dp))
-        LazyColumn(Modifier.fillMaxWidth().height((docs.size.coerceIn(1, 5) * 64).dp)) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
             items(docs, key = { it.id }) { d ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).clickable { onOpen(d) }) {
                         Text(d.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val st = when (d.status) {
                             DocStatus.QUEUED -> "En cola"
                             DocStatus.READING -> "Leyendo…"
                             DocStatus.DONE -> listOf(d.docType, "${d.found} datos").filter { it.isNotBlank() }.joinToString(" · ")
                             DocStatus.ERROR -> "Error: ${d.error}"
+                            DocStatus.KEPT -> "Solo para consultar"
                         }
                         Text(st, style = MaterialTheme.typography.bodySmall, color = when (d.status) {
                             DocStatus.ERROR -> MaterialTheme.colorScheme.error
                             DocStatus.READING, DocStatus.QUEUED -> SmartPdf.fields.reviewText
-                            DocStatus.DONE -> MaterialTheme.colorScheme.onSurfaceVariant
+                            DocStatus.DONE, DocStatus.KEPT -> MaterialTheme.colorScheme.onSurfaceVariant
                         }, maxLines = 2)
+                        if (d.forNeed.isNotBlank()) Text("Para: ${d.forNeed}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        d.kindWarning?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = SmartPdf.fields.reviewText) }
                     }
-                    if (d.status == DocStatus.ERROR) IconButton(onClick = { onRetry(d.id) }) { Icon(Icons.Default.Refresh, "Reintentar") }
+                    TextButton(onClick = { onKind(d.id) }) { Text(d.kind?.shortLabel ?: "Tipo") }
+                    if (withAi && (d.status == DocStatus.ERROR || d.status == DocStatus.KEPT)) IconButton(onClick = { onRetry(d.id) }) { Icon(Icons.Default.Refresh, if (d.status == DocStatus.KEPT) "Leer con IA" else "Reintentar") }
                     IconButton(onClick = { onRemove(d.id) }) { Icon(Icons.Default.Delete, "Quitar") }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
         PrimaryButton("Añadir más documentos", onClick = onAdd, icon = Icons.Default.Description, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** Abre la copia del documento en el visor del móvil. */
+private fun openDoc(ctx: Context, d: SourceDoc) {
+    runCatching {
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", File(d.path))
+        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, d.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }
 }
 

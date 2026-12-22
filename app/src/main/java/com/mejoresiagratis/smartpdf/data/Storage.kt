@@ -22,15 +22,20 @@ enum class AiProvider(
     val defaultModel: String,
     /** Acepta el PDF tal cual; si no, se le mandan las páginas como imágenes. */
     val acceptsPdf: Boolean,
+    /** Página oficial donde se crea la clave, según la documentación de cada empresa. */
+    val keyUrl: String,
 ) {
-    CLAUDE("claude", "Claude", "Anthropic", "api_key_enc", "sk-ant-…", "claude-opus-5-5", true),
-    OPENAI("openai", "ChatGPT", "OpenAI", "openai_key_enc", "sk-…", "gpt-5.5", true),
-    GROK("xai", "Grok", "xAI", "xai_key_enc", "xai-…", "grok-4.7", false);
+    CLAUDE("claude", "Claude", "Anthropic", "api_key_enc", "sk-ant-…", "claude-opus-5-5", true, "https://platform.claude.com/keys/api-keys"),
+    OPENAI("openai", "ChatGPT", "OpenAI", "openai_key_enc", "sk-…", "gpt-5.5", true, "https://platform.openai.com/api-keys"),
+    GROK("xai", "Grok", "xAI", "xai_key_enc", "xai-…", "grok-4.7", false, "https://console.x.ai/team/default/api-keys");
 
     companion object {
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: CLAUDE
     }
 }
+
+/** Cómo quiere trabajar la persona. UNSET: aún no ha elegido (primera entrada). */
+enum class AiMode { UNSET, AI, MANUAL }
 
 /** Ajustes sencillos de la app. */
 class Settings(context: Context) {
@@ -59,6 +64,19 @@ class Settings(context: Context) {
     }
 
     fun hasKey(prov: AiProvider) = p.contains(prov.keyPref)
+
+    /** Hay con qué llamar a la IA elegida: su clave o, con Claude, un servidor propio configurado. */
+    val aiConfigured: Boolean
+        get() = hasKey(provider) || (provider == AiProvider.CLAUDE && (proxyUrl.isNotBlank() || appToken.isNotBlank()))
+
+    /** Quien ya tenía la IA configurada en una versión anterior no vuelve a elegir. */
+    var aiMode: AiMode
+        get() = AiMode.entries.firstOrNull { it.name == p.getString("ai_mode", null) }
+            ?: if (aiConfigured) AiMode.AI else AiMode.UNSET
+        set(v) = p.edit().putString("ai_mode", v.name).apply()
+
+    /** La app puede usar la IA. Si es false, no se envía nada a ninguna parte. */
+    val aiOn: Boolean get() = aiMode == AiMode.AI && aiConfigured
 
     /** Modelo de ChatGPT o Grok; se puede cambiar en Ajustes cuando salen modelos nuevos. */
     fun modelFor(prov: AiProvider): String =
