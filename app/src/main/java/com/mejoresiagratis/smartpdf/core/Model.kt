@@ -228,6 +228,8 @@ data class SignSpot(
     val source: SpotSource = SpotSource.TEXT_CUE,
     val label: String = "",
     val confidence: Float = 0.7f,
+    /** Parece que firma otra persona (la empresa, la oficina…): se enseña, pero no entra en «Firmar los N». */
+    val other: Boolean = false,
 )
 
 /** Una firma (o fecha) ya colocada en la página. */

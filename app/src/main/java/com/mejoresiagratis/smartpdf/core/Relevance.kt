@@ -11,7 +11,10 @@ enum class Answer { YES, NO, UNKNOWN }
 data class Question(
     val id: String,
     val text: String,
-    /** Las preguntas con el mismo grupo son alternativas (alta, baja o variación): solo una es «sí». */
+    /**
+     * Las preguntas con el mismo grupo son alternativas (alta, baja o variación): solo una es «sí».
+     * Salvo en [FormGuide.PROCEDURE], el grupo es la pregunta que se enseña encima («¿Cuántos hijos tienes?»).
+     */
     val group: String = "",
 )
 
@@ -38,6 +41,8 @@ data class FormGuide(
     val rules: List<Rule> = emptyList(),
     /** Día en que una persona revisó la ficha («3-1-2027»). Vacío: no viene de una ficha revisada. */
     val reviewedOn: String = "",
+    /** El texto del PDF no se puede leer (o es una imagen), así que no se ha comprobado ninguna frase. */
+    val unreadable: Boolean = false,
 ) {
     companion object {
         /** Grupo de las preguntas que son el trámite que se quiere hacer. */
@@ -45,9 +50,12 @@ data class FormGuide(
     }
 }
 
-/** El documento [doc] solo hay que aportarlo si alguna de las preguntas [anyOf] es «sí». */
+/**
+ * El documento [doc] solo hay que aportarlo si alguna de las preguntas [anyOf] es «sí» y, cuando hay
+ * [andAnyOf], también alguna de esas.
+ */
 @Serializable
-data class DocRule(val doc: String, val anyOf: List<String>)
+data class DocRule(val doc: String, val anyOf: List<String>, val andAnyOf: List<String> = emptyList())
 
 /** Qué documentación depende de las respuestas. Solo vale para las preguntas con las que se hizo. */
 @Serializable
@@ -87,7 +95,7 @@ enum class Need {
 
 /**
  * Qué campos hacen falta según las respuestas. Lo que no hace falta sale en gris y deja de contar,
- * pero nunca se borra, y si no se ha podido comprobar en el PDF se avisa en la ficha y antes de generar.
+ * pero nunca se borra, y si no se ha podido comprobar en el PDF se avisa en la ficha.
  * Sin una respuesta clara, el campo sigue pendiente.
  */
 object Relevance {
@@ -119,6 +127,7 @@ object Relevance {
 
     /** Lo que propone la IA solo cuenta como «lo dice el PDF» si su frase está de verdad en él. */
     fun verify(guide: FormGuide, pdfText: String): FormGuide = guide.copy(
+        unreadable = !TextRepair.legible(pdfText),
         rules = guide.rules.map { r ->
             if (r.source == RuleSource.REVIEWED) r
             else r.copy(source = if (quoteInText(r.quote, pdfText)) RuleSource.PDF else RuleSource.AI)
@@ -169,33 +178,47 @@ object Relevance {
     /** Si hay que aportar un documento según las respuestas. Con una sola respuesta en el aire, se sigue pidiendo. */
     fun docNeed(doc: String, docRules: DocRules?, guide: FormGuide?, answers: Map<String, Answer>): Need {
         if (docRules == null || guide == null || docRules.questions != guide.questions) return Need.NORMAL
-        val ids = docRules.rules.filter { it.doc == doc }.flatMap { it.anyOf }
         val known = (guide.questions + docRules.extra).map { it.id }.toSet()
-        return when {
-            ids.isEmpty() -> Need.NORMAL
+        fun need(ids: List<String>): Need = when {
             ids.any { it in known && answers[it] == Answer.YES } -> Need.NEEDED
             ids.all { it in known && answers[it] == Answer.NO } -> Need.NOT_NEEDED
             else -> Need.DOUBT
+        }
+        val needs = docRules.rules.filter { it.doc == doc }.map { r ->
+            val both = listOf(r.anyOf, r.andAnyOf).filter { it.isNotEmpty() }.map(::need)
+            when {
+                Need.NOT_NEEDED in both -> Need.NOT_NEEDED
+                Need.DOUBT in both -> Need.DOUBT
+                else -> Need.NEEDED
+            }
+        }
+        return when {
+            needs.isEmpty() -> Need.NORMAL
+            Need.NEEDED in needs -> Need.NEEDED
+            Need.DOUBT in needs -> Need.DOUBT
+            else -> Need.NOT_NEEDED
         }
     }
 
     /** Por qué un campo no hace falta o está en duda, y quién lo dice. null si no hay nada que explicar. */
     fun explain(field: FormField, guide: FormGuide?, answers: Map<String, Answer>): String? {
-        if (field.office) return "Según la IA, esto lo rellena la oficina y no tú. Si no es así, puedes escribir igual."
+        if (field.office) return "Esto parece que lo rellena la oficina y no tú. Si no es así, puedes escribir igual."
         val need = needOf(field, guide, answers)
         if (guide == null || (need != Need.DOUBT && !need.skip)) return null
         val rules = guide.rules.filter { field.id in it.fieldIds }
         if (need == Need.NOT_NEEDED) return "Según tus respuestas, no te hace falta. " + backing(rules.first(), guide)
         if (need == Need.LIKELY_NOT) {
-            return "Según tus respuestas, no parece que te haga falta. No se ha podido comprobar en el PDF: míralo antes de presentarlo. " +
+            return "Según tus respuestas, no parece que te haga falta. " +
+                (if (guide.unreadable) "El texto de este PDF no se puede leer y no se ha podido comprobar" else "No se ha podido comprobar en el PDF") +
+                ": míralo antes de presentarlo. " +
                 backing(rules.first { it.source == RuleSource.AI }, guide)
         }
         val open = guide.questions.firstOrNull { q ->
             rules.any { q.id in it.anyOf } && (answers[q.id] ?: Answer.UNKNOWN) == Answer.UNKNOWN
         }
         if (open != null) {
-            return if (open.group.isNotEmpty()) "Depende del trámite que vayas a hacer. Elígelo arriba, en la tarjeta del trámite."
-            else "Depende de tu caso: ${open.text}"
+            return if (open.group == FormGuide.PROCEDURE) "Depende del trámite que vayas a hacer. Elígelo arriba, en la tarjeta del trámite."
+            else "Depende de tu caso: ${open.group.ifEmpty { open.text }}"
         }
         return "No se sabe si te hace falta: decide tú. " + backing(rules.first(), guide)
     }

@@ -44,11 +44,50 @@ object SignCues {
         if (norm(t) == "firmado" && norm(next).startsWith("por")) return false // sello de firma digital
         if (t.endsWith(":") || next.startsWith(":")) return true
         if (norm(t) == "fdo") return true
+        // «FIRMA DEL SOLICITANTE (o representante legal, en su caso)»
+        if (i == 0 && t == "FIRMA" && line.size <= 14 && norm(next) in setOf("de", "del")) return true
         // Bloques de una columna con pocas palabras alrededor de la etiqueta
         val near = line.filter { abs(it.x - w.x) < 200f }
         if (near.size <= 5) return true
         return i == 0 && line.size <= 8
     }
+
+    /** Una etiqueta de firma entera, con sus líneas. [isName]: es un «Fdo.:», donde va el nombre bajo la firma. */
+    data class Label(val text: String, val x: Float, val y: Float, val right: Float, val bottom: Float, val isName: Boolean)
+
+    /** Etiquetas de firma de la página. Las casillas de una misma fila cuentan por separado. */
+    fun labels(words: List<TextWord>, cue: (String) -> Boolean): List<Label> {
+        val blocks = lines(words).flatMap { columns(it, CELL_GAP) }
+        val all = blocks.flatMap { b ->
+            // «9. Firma de la solicitud» es el título de un apartado, no el sitio.
+            if (b.first().text.matches(Regex("\\d{1,2}[.)-]*"))) return@flatMap emptyList()
+            b.indices.filter { isLabel(b, it, cue) }.map { i ->
+                val rows = mutableListOf(b.drop(i).takeWhile { w -> w.text.none { it in Fillers.CHARS } }.ifEmpty { listOf(b[i]) })
+                val isName = norm(b[i].text) == "fdo"
+                // «Firma autorizada y sello / de la empresa o entidad / pagadora:»
+                while (!isName && rows.size < 3 && !rows.last().last().text.endsWith(":")) {
+                    val last = rows.last()
+                    val next = blocks.firstOrNull { n ->
+                        val gap = n.first().y - last.first().y
+                        abs(n.first().x - b[i].x) < 4f && gap > 2f && gap < last.first().h * 1.8f &&
+                            n.size <= 8 && n.none { w -> w.text.any { it in Fillers.CHARS } }
+                    } ?: break
+                    rows += next
+                }
+                val ws = rows.flatten()
+                Label(ws.joinToString(" ") { it.text }, ws.minOf { it.x }, ws.minOf { it.y }, ws.maxOf { it.right }, ws.maxOf { it.bottom }, isName)
+            }.take(1)
+        }
+        return all.filterNot { l ->
+            // Una frase de las instrucciones («Firma del solicitante.»), o el título «FIRMA» sobre las etiquetas de verdad.
+            val sentence = !l.isName && l.text.endsWith(".") && l.text.count { it == ' ' } >= 2
+            val title = !l.isName && ' ' !in l.text && !l.text.endsWith(":") &&
+                all.any { o -> !o.isName && ' ' in o.text && o.y - l.y in 4f..40f }
+            sentence || title
+        }
+    }
+
+    private const val CELL_GAP = 15f
 
     /**
      * Cajas de firma bajo cada parte tras «… firman el presente …» / «en prueba de conformidad».
@@ -104,10 +143,10 @@ object SignCues {
     }
 
     /** Parte una línea en columnas separadas por un hueco grande. */
-    fun columns(line: List<TextWord>): List<List<TextWord>> {
+    fun columns(line: List<TextWord>, gap: Float = 40f): List<List<TextWord>> {
         val out = mutableListOf(mutableListOf(line.first()))
         for (w in line.drop(1)) {
-            if (w.x - out.last().last().right > 40f) out += mutableListOf(w) else out.last() += w
+            if (w.x - out.last().last().right > gap) out += mutableListOf(w) else out.last() += w
         }
         return out
     }

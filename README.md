@@ -31,8 +31,10 @@ La primera vez, al terminar la guía, la app pide elegir y lo recuerda. Con IA, 
    **Qué casillas te tocan** (`core/Relevance.kt`). Según el trámite elegido y unas preguntas cortas, lo que no hace
    falta sale en gris y deja de contar; no se borra ni se esconde nada. Con IA, las reglas salen del propio PDF
    (`ai/GuideBuilder.kt`) y el código busca en su texto la frase en la que se apoyan. Sin IA hay fichas de
-   algunos formularios oficiales (`core/Fichas.kt`), atadas a la versión exacta del PDF. Sin frase comprobada ni
-   ficha revisada, la casilla también sale en gris, pero avisando en ella.
+   algunos formularios oficiales (`core/Fichas.kt`), atadas a la versión exacta del PDF
+   (el Modelo 145, del que circulan muchas copias, se reconoce por su texto). Sin frase comprobada ni
+   ficha revisada, la casilla también sale en gris, pero avisando en ella. Algunas fichas traen además la documentación a
+   aportar (EX-03, EX-07, EX-11 y nacionalidad), que cambia con las respuestas también sin IA.
    Con IA, la documentación que no aplica según las respuestas también se oculta, y se puede volver a ver.
 4. **Firmar.** Vista previa con los datos puestos, huecos de firma sugeridos, «Firmar en todos»
    y colocación libre (mantener pulsado). Firma dibujada o desde foto, iniciales y fecha.
