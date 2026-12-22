@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mejoresiagratis.smartpdf.ui.AiConsentDialog
 import com.mejoresiagratis.smartpdf.ui.CanvasScreen
 import com.mejoresiagratis.smartpdf.ui.DoneScreen
 import com.mejoresiagratis.smartpdf.ui.GuideScreen
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
                         Screen.SIGN -> SignScreen(vm, state)
                         Screen.DONE -> DoneScreen(vm, state)
                     }
+                    if (state.askConsent) AiConsentDialog(vm, onAnswer = vm::answerConsent)
                     state.guide?.let { GuideScreen(it, onClose = vm::closeGuide) }
                     SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
                 }
@@ -87,6 +89,6 @@ class MainActivity : ComponentActivity() {
             }
             else -> null
         }
-        if (uri != null) vm.openPdf(uri)
+        if (uri != null) vm.openExternal(uri)
     }
 }

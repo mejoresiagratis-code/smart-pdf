@@ -166,23 +166,28 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
         )
     }
     if (showSettings) SettingsDialog(vm) { showSettings = false }
-    if (consent) {
-        AlertDialog(
-            onDismissRequest = { consent = false },
-            title = { Text("Cómo se usa la IA") },
-            text = {
-                Text(
-                    "Para entender el formulario y buscar tus datos, las páginas del PDF y los documentos que añadas se envían " +
-                        "a ${vm.aiName} (${vm.settings.provider.company}). " + privacyNote(vm.settings.provider) + " " +
-                        "Las copias se guardan solo en este móvil y se borran al eliminar el trámite."
-                )
-            },
-            confirmButton = {
-                Button(onClick = { vm.settings.consentAccepted = true; consent = false; pick.launch(arrayOf("application/pdf")) }) { Text("Entendido") }
-            },
-            dismissButton = { TextButton(onClick = { consent = false }) { Text("Cancelar") } },
-        )
+    if (consent) AiConsentDialog(vm) { ok ->
+        consent = false
+        if (ok) { vm.settings.consentAccepted = true; pick.launch(arrayOf("application/pdf")) }
     }
+}
+
+/** Aviso antes de mandar nada a la IA. Se repite al cambiar de proveedor. */
+@Composable
+fun AiConsentDialog(vm: MainViewModel, onAnswer: (Boolean) -> Unit) {
+    AlertDialog(
+        onDismissRequest = { onAnswer(false) },
+        title = { Text("Cómo se usa la IA") },
+        text = {
+            Text(
+                "Para entender el formulario y buscar tus datos, las páginas del PDF y los documentos que añadas se envían " +
+                    "a ${vm.aiName} (${vm.settings.provider.company}). " + privacyNote(vm.settings.provider) + " " +
+                    "Las copias se guardan solo en este móvil y se borran al eliminar el trámite."
+            )
+        },
+        confirmButton = { Button(onClick = { onAnswer(true) }) { Text("Entendido") } },
+        dismissButton = { TextButton(onClick = { onAnswer(false) }) { Text("Cancelar") } },
+    )
 }
 
 @Composable
@@ -350,7 +355,7 @@ private fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Página de verificación", style = MaterialTheme.typography.titleSmall)
-                            Text("Añade al final una hoja con el origen de cada dato.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Añade al final una hoja con la fecha, las páginas firmadas y la huella SHA-256 del original.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Spacer(Modifier.width(12.dp))
                         Switch(audit, { audit = it })

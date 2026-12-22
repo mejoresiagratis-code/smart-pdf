@@ -150,7 +150,10 @@ data class Evidence(
     val raw: String = "",
     /** alta | media | baja, según Claude. */
     val confidence: String = "media",
-)
+) {
+    /** «dni.pdf, p. 2». La IA ya cuenta las páginas desde 1; 0 es que no la dijo. */
+    fun where(): String = docName.take(28) + if (page > 0) ", p. $page" else ""
+}
 
 /** Un valor posible para un campo, con todas las apariciones que lo respaldan. */
 @Serializable
