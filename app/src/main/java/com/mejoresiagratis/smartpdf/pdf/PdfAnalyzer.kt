@@ -5,6 +5,7 @@ import android.graphics.PointF
 import com.mejoresiagratis.smartpdf.core.Box
 import com.mejoresiagratis.smartpdf.core.FieldSource
 import com.mejoresiagratis.smartpdf.core.FieldType
+import com.mejoresiagratis.smartpdf.core.Fillers
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSchema
 import com.mejoresiagratis.smartpdf.core.Normalize
@@ -140,9 +141,13 @@ class PdfAnalyzer {
                 val tps = textPositions ?: return
                 val page = currentPageNo - 1
                 var cur = mutableListOf<TextPosition>()
+                var curFiller = false
+                val filler = Fillers.mask(tps.map { it.unicode ?: "" })
                 fun flush() {
                     if (cur.isEmpty()) return
-                    val s = cur.joinToString("") { it.unicode ?: "" }
+                    val raw = cur.joinToString("") { it.unicode ?: "" }
+                    // Los puntos de relleno se guardan como «…»: así un «.» normal nunca se confunde con un hueco
+                    val s = if (curFiller) raw.replace('.', '…') else raw
                     if (s.isNotBlank()) {
                         val x0 = cur.minOf { it.x }
                         val x1 = cur.maxOf { it.x + it.widthDirAdj }
@@ -158,11 +163,10 @@ class PdfAnalyzer {
                     if (cur.isNotEmpty()) {
                         val prev = tps[i - 1]
                         val gap = tp.x - (prev.x + prev.widthDirAdj)
-                        val prevUnder = (prev.unicode ?: "") in FILLER_CHARS
-                        val thisUnder = u in FILLER_CHARS
                         // Se corta la palabra al cambiar de «texto» a «relleno» (Nombre:_____)
-                        if (gap > max(tp.widthDirAdj, 2f) * 0.8f || prevUnder != thisUnder) flush()
+                        if (gap > max(tp.widthDirAdj, 2f) * 0.8f || curFiller != filler[i]) flush()
                     }
+                    curFiller = filler[i]
                     cur.add(tp)
                 }
                 flush()
@@ -323,6 +327,8 @@ class PdfAnalyzer {
             val t = w.text
             val fillerRun = t.count { it in FILLER_CHARS }
             if (fillerRun >= 3 && fillerRun >= t.length * 0.8f) {
+                val toTheRight = words.filter { abs(it.cy - w.cy) < 5f && it.x >= w.right - 1f }.map { it.text }
+                if (Fillers.isIndexLeader(t, toTheRight)) continue
                 val b = Box(page, w.x, w.bottom - 15f, w.w, 15f)
                 if (b.w >= 18f && free(b)) out += FormField("", b, FieldType.TEXT, source = FieldSource.DETECTED, confidence = 0.8f)
             }
@@ -431,7 +437,7 @@ class PdfAnalyzer {
     }
 
     companion object {
-        const val FILLER_CHARS = "_…"
+        const val FILLER_CHARS = Fillers.CHARS
         const val BOX_CHARS = "☐□❏❑▢◻"
         private val SIG_WORDS = setOf("firma", "firmas", "fdo", "fdo.", "firmado", "signature", "signed", "firma:", "rubrica")
         private val SIG_NAME = Regex("firma|signat|\\bfdo\\b|rubrica")

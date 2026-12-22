@@ -48,5 +48,4 @@ Dos modos, en Ajustes:
 
 ## Compilar
 
-`./gradlew assembleDebug` (lo hace el CI en cada PR). Pruebas de la lógica pura:
-`./gradlew testDebugUnitTest`.
+`./gradlew assembleDebug` y las pruebas de la lógica, `./gradlew testDebugUnitTest`. El CI hace las dos cosas en cada PR.

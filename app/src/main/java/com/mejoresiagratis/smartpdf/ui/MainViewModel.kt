@@ -61,6 +61,8 @@ data class UiState(
     val undoSteps: Int = 0,
     /** Guía visible: la de bienvenida (primer arranque) o la ficha de ayuda. */
     val guide: Guide? = null,
+    /** Hay algo esperando a que la persona acepte el aviso de la IA. */
+    val askConsent: Boolean = false,
 )
 
 enum class Guide { WELCOME, HELP }
@@ -114,6 +116,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // Abrir un formulario
     // ------------------------------------------------------------------------------------
 
+    /** Lo que se hará si la persona acepta el aviso. */
+    private var afterConsent: (() -> Unit)? = null
+
+    /** Nada sale hacia la IA sin haber aceptado antes el aviso del proveedor elegido. */
+    private fun withConsent(action: () -> Unit) {
+        if (settings.consentAccepted) return action()
+        afterConsent = action
+        _state.update { it.copy(askConsent = true) }
+    }
+
+    fun answerConsent(accepted: Boolean) {
+        val action = afterConsent
+        afterConsent = null
+        _state.update { it.copy(askConsent = false) }
+        if (accepted) {
+            settings.consentAccepted = true
+            action?.invoke()
+        }
+    }
+
+    /** PDF que llega desde otra app («Abrir con» o «Compartir»). */
+    fun openExternal(uri: Uri) = withConsent { openPdf(uri) }
+
     fun openPdf(uri: Uri) {
         viewModelScope.launch {
             _state.update { it.copy(busy = "Leyendo el PDF…") }
@@ -128,6 +153,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
                 var schema = analysis.schema
+                var failedPages = emptySet<Int>()
                 val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(schema.pdfHash) }
                 val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
                 if (cached != null && cached.labeled) {
@@ -142,19 +168,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(busy = "$aiName está leyendo el documento…") }
                     // Qué documento es y qué hay que aportar, a la vez que se etiquetan los campos.
                     val base = schema
-                    val (labeled, profile) = coroutineScope {
+                    val (result, profile) = coroutineScope {
                         val prof = async { runCatching { c.profiler.profile(file, context) }.getOrNull() }
-                        val lab = if (!needsLabels) base else runCatching {
+                        val lab = if (!needsLabels) FieldLabeler.Result(base, emptySet()) else runCatching {
                             c.labeler.label(file, base, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
                                 _state.update { s -> s.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                             }
                         }.getOrElse { e ->
                             say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
-                            base
+                            FieldLabeler.Result(base, emptySet())
                         }
                         lab to prof.await()
                     }
-                    schema = labeled.copy(profile = profile)
+                    schema = result.schema.copy(profile = profile)
+                    failedPages = result.failedPages
                     if (schema.labeled || profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 }
                 val session = Session(
@@ -170,6 +197,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 undo.clear()
                 _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null, undoSteps = 0) }
                 when {
+                    failedPages.isNotEmpty() -> say(failedPagesText(failedPages))
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
                     schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
                 }
@@ -198,7 +226,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Vuelve a pedir a Claude el significado de los campos (p. ej. tras configurar el proxy). */
-    fun relabel() {
+    fun relabel() = withConsent { doRelabel() }
+
+    private fun doRelabel() {
         val s = _state.value.session ?: return
         viewModelScope.launch {
             _state.update { it.copy(busy = "$aiName está leyendo los campos…") }
@@ -207,11 +237,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
                 val keepUser = s.schema.fields.filter { it.source == FieldSource.USER }
                 val context = analysis.words.filter { it.page == 0 }.take(60).joinToString(" ") { it.text }
-                val labeled = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
+                val result = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
                     _state.update { st -> st.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
                 }
                 val profile = s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull()
-                val schema = labeled.copy(fields = labeled.fields + keepUser, profile = profile)
+                val failed = result.failedPages
+                // Las páginas que fallan esta vez conservan lo que ya se sabía de ellas.
+                val kept = s.schema.fields.filter { it.source != FieldSource.USER && it.box.page in failed }
+                val schema = result.schema.copy(
+                    fields = result.schema.fields.filter { it.box.page !in failed } + kept + keepUser,
+                    aiSpots = result.schema.aiSpots + s.schema.aiSpots.filter { it.box.page in failed },
+                    profile = profile,
+                )
+                if (failed.isNotEmpty()) say(failedPagesText(failed))
                 withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 mutate {
                     it.copy(
@@ -226,6 +264,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(busy = null) }
             }
         }
+    }
+
+    private fun failedPagesText(pages: Set<Int>): String {
+        val list = pages.sorted().joinToString(", ") { "${it + 1}" }
+        return (if (pages.size == 1) "$aiName no pudo leer la página $list" else "$aiName no pudo leer las páginas $list") +
+            ". Puedes nombrar sus campos a mano o usar «Volver a leer los campos con IA» en el menú ⋮."
     }
 
     /** Cruza los documentos y vuelve a poner la fecha de hoy donde se pide y sigue vacía. */
@@ -332,17 +376,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun retryDoc(id: String) {
-        viewModelScope.launch { extract(id) }
-    }
+    fun retryDoc(id: String) = withConsent { viewModelScope.launch { extract(id) } }
 
     fun removeDoc(id: String) {
+        val path = _state.value.session?.docs?.firstOrNull { it.id == id }?.path
         mutate { s ->
             val docs = s.docs.filter { it.id != id }
             val matches = matchesOf(s).filter { it.docId != id }
             s.copy(docs = docs, values = smartMerge(s.schema, matches, s.values.filterValues { it.status == ValueStatus.MANUAL }))
         }
-        _state.value.session?.docs?.firstOrNull { it.id == id }?.let { runCatching { File(it.path).delete() } }
+        if (path != null) viewModelScope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
     }
 
     private suspend fun extract(docId: String) {

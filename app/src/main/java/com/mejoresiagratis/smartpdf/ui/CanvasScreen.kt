@@ -534,7 +534,7 @@ private fun CandidateRow(c: Candidate, chosen: Boolean, isBox: Boolean, onPick: 
             else Text("Usar", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
         }
         Text(
-            c.evidences.joinToString(" · ") { "${it.docName.take(28)}, p. ${it.page + 1}" },
+            c.evidences.joinToString(" · ") { it.where() },
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
         )

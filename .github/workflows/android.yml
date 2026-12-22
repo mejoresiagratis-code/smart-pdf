@@ -70,6 +70,11 @@ jobs:
       - name: Compilar APK debug
         run: ./gradlew assembleDebug --stacktrace
 
+      # Pruebas de la lógica (core/). Van después de compilar para reutilizar ese trabajo y antes
+      # de subir el APK: si fallan, no se publica.
+      - name: Pruebas unitarias
+        run: ./gradlew testDebugUnitTest --stacktrace
+
       # Gradle siempre lo llama `app-debug.apk`. Al descargar varios a la vez, todos se
       # llaman igual y hay que abrirlos para saber cuál es cuál. Se renombra al mismo
       # nombre que el artefacto, así el zip y el APK de dentro coinciden.

@@ -44,15 +44,18 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
 
     data class Progress(val done: Int, val total: Int)
 
+    /** [failedPages]: páginas (desde 0) que la IA no pudo leer; sus campos quedan sin nombre. */
+    data class Result(val schema: FormSchema, val failedPages: Set<Int>)
+
     suspend fun label(
         pdf: File,
         schema: FormSchema,
         pagesWithoutText: List<Int>,
         docContext: String,
         onProgress: (Progress) -> Unit,
-    ): FormSchema {
+    ): Result {
         val pages = (schema.fields.map { it.box.page } + pagesWithoutText).distinct().sorted()
-        if (pages.isEmpty()) return schema.copy(labeled = true)
+        if (pages.isEmpty()) return Result(schema.copy(labeled = true), emptySet())
         val sem = Semaphore(4)
         var done = 0
         val results: List<Pair<Int, PageResult?>> = PdfPageRenderer(pdf).use { renderer ->
@@ -68,7 +71,7 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
                 }.awaitAll()
             }
         }
-        val failedPages = results.filter { it.second == null }.map { it.first + 1 }
+        val failedPages = results.filter { it.second == null }.map { it.first }.toSet()
         var fields = schema.fields
         val spots = mutableListOf<SignSpot>()
         for ((_, r) in results) {
@@ -80,7 +83,8 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
         if (failedPages.isNotEmpty() && failedPages.size == pages.size) {
             throw ClaudeException("No se pudo etiquetar ninguna página")
         }
-        return schema.copy(fields = fields, labeled = true, aiSpots = spots)
+        // Con páginas fallidas no se da por etiquetado: al volver a abrir el PDF se reintenta.
+        return Result(schema.copy(fields = fields, labeled = failedPages.isEmpty(), aiSpots = spots), failedPages)
     }
 
     private class PageResult(

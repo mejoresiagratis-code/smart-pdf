@@ -36,8 +36,8 @@ Rellena y firma cualquier PDF con IA. Tus datos salen solos del DNI y del banco.
 **Firma PDF en el móvil**
 • Encuentra los huecos de firma del documento y te propone «Firmar en todos».
 • Mantén pulsado para firmar en cualquier otro sitio, y arrastra o cambia el tamaño.
-• Firma dibujada, desde una foto o guardada para la próxima vez. Iniciales en cada página y fecha automática.
-• El PDF final incluye una página de auditoría con huella SHA-256.
+• Firma dibujada, desde una foto o guardada para la próxima vez. Iniciales y fecha donde las necesites.
+• Si quieres, el PDF final añade una página de auditoría con huella SHA-256.
 
 **Ideal para**
 Contratos de alquiler y de suministros, solicitudes y formularios de la administración, altas en el banco, matrículas, seguros, autorizaciones y cualquier trámite en PDF.
@@ -72,7 +72,7 @@ Reglas que respeta la ficha (política de metadatos de Google Play):
 3. Tus datos salen de tus documentos · DNI, certificado del banco, recibos… se leen solos
 4. Tú tienes la última palabra · Si dos documentos no coinciden, eliges tú
 5. Firma justo donde toca · Huecos detectados, o colócala donde quieras
-6. Listo para enviar · PDF firmado, con página de auditoría
+6. Listo para enviar · PDF firmado, con página de auditoría opcional
 
 ## Antes de publicar, revisa
 - Que la versión final haga lo que dicen las capturas (son maquetas del diseño «lienzo vivo», no capturas reales). Cuando la app esté lista, conviene sustituirlas por capturas reales con el mismo marco y textos (las plantillas HTML están en `design/play/html/`).
