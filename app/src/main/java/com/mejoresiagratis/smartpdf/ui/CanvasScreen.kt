@@ -337,7 +337,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                 if (guide != null && guide.questions.isNotEmpty()) {
                     GuideCard(
                         guide, s.answers,
-                        skipped = fields.count { s.needOf(it) == Need.NOT_NEEDED },
+                        skipped = fields.count { s.needOf(it).skip },
                         doubts = fields.count { s.needOf(it) == Need.DOUBT },
                         onOpen = { showGuide = true },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
@@ -395,7 +395,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     // Una casilla que no propone la IA se marca y desmarca tocándola; su ficha se abre manteniendo pulsado.
                     val direct = Progress.isBox(f) && (v.status == ValueStatus.EMPTY || v.status == ValueStatus.MANUAL)
                     FieldOverlay(
-                        m, f, v, selected == f.id, skipped = s.needOf(f) == Need.NOT_NEEDED,
+                        m, f, v, selected == f.id, skipped = s.needOf(f).skip,
                         onClick = { if (direct) vm.setValue(f, if (Merger.truthy(v.value)) "" else Merger.CHECKED) else selected = f.id },
                         onLongClick = { selected = f.id },
                     )
@@ -438,7 +438,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     if (showGuide) s.schema.asked?.let { g ->
         ModalBottomSheet(onDismissRequest = { showGuide = false }) {
             GuideSheet(
-                g, s.answers, skipped = fields.count { s.needOf(it) == Need.NOT_NEEDED },
+                g, s.answers, skipped = fields.count { s.needOf(it).skip },
                 onAnswer = { id, a -> vm.answer(id, a) }, onDone = { showGuide = false },
             )
         }
@@ -551,7 +551,7 @@ private fun ColumnScope.FieldSheet(
     LaunchedEffect(field.id) { scroll.scrollTo(0) }
 
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        val skipped = value.status == ValueStatus.EMPTY && session.needOf(field) == Need.NOT_NEEDED
+        val skipped = value.status == ValueStatus.EMPTY && session.needOf(field).skip
         StatusPill(
             if (skipped) ValueStatus.MANUAL else value.status,
             when {
@@ -859,7 +859,7 @@ private fun FieldList(s: Session, onLeaveAllBlank: () -> Unit, onOpen: (FormFiel
     val shown = when (filter) {
         0 -> s.counted.filter { Progress.isPending(it, MainViewModel.valueOf(s, it.id)) }
         1 -> all.filter { !it.hidden }
-        3 -> all.filter { !it.hidden && s.needOf(it) == Need.NOT_NEEDED }
+        3 -> all.filter { !it.hidden && s.needOf(it).skip }
         else -> all.filter { it.hidden }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -868,7 +868,7 @@ private fun FieldList(s: Session, onLeaveAllBlank: () -> Unit, onOpen: (FormFiel
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(filter == 0, { filter = 0 }, { Text("Por mirar") })
             FilterChip(filter == 1, { filter = 1 }, { Text("Todos") })
-            if (all.any { !it.hidden && s.needOf(it) == Need.NOT_NEEDED }) FilterChip(filter == 3, { filter = 3 }, { Text("No te hacen falta") })
+            if (all.any { !it.hidden && s.needOf(it).skip }) FilterChip(filter == 3, { filter = 3 }, { Text("No te hacen falta") })
             FilterChip(filter == 2, { filter = 2 }, { Text("Quitados") })
         }
         val empty = Progress.of(s.counted, s.values).empty
@@ -882,7 +882,7 @@ private fun FieldList(s: Session, onLeaveAllBlank: () -> Unit, onOpen: (FormFiel
             items(shown, key = { it.id }) { f ->
                 val v = MainViewModel.valueOf(s, f.id)
                 Row(Modifier.fillMaxWidth().clickable { onOpen(f) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (v.status == ValueStatus.EMPTY && s.needOf(f) == Need.NOT_NEEDED) MaterialTheme.colorScheme.outlineVariant else statusColor(v.status)))
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (v.status == ValueStatus.EMPTY && s.needOf(f).skip) MaterialTheme.colorScheme.outlineVariant else statusColor(v.status)))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(f.label.ifBlank { "Campo sin nombre" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

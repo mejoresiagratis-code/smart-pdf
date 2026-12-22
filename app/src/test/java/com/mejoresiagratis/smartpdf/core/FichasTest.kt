@@ -31,11 +31,11 @@ class FichasTest {
         assertEquals(Need.NORMAL, Relevance.needOf(name, g, no))
     }
 
-    @Test fun `una ficha sin revisar ni frase comprobable solo deja en duda`() {
+    @Test fun `una ficha sin revisar ni frase comprobable avisa de que no se ha comprobado`() {
         val f = Fichas.all.first { it.name.startsWith("EX-17") }.copy(quotesInText = false)
         val no = mapOf("representante" to Answer.NO)
         fun need(f: Ficha) = Relevance.needOf(representative, f.guideFor(listOf(name, representative)), no)
-        assertEquals(Need.DOUBT, need(f))
+        assertEquals(Need.LIKELY_NOT, need(f))
         assertEquals(Need.NOT_NEEDED, need(f.copy(reviewedOn = "3-1-2027")))
     }
 }

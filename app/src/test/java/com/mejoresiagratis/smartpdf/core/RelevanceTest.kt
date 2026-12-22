@@ -27,13 +27,13 @@ class RelevanceTest {
         assertEquals(Need.NEEDED, need(guide(), "hijos" to Answer.YES))
     }
 
-    @Test fun `sin frase real nunca se descarta`() {
-        assertEquals(Need.DOUBT, need(guide("solo si tienes hijos a tu cargo"), "hijos" to Answer.NO))
+    @Test fun `sin frase real se ve en gris pero avisando`() {
+        assertEquals(Need.LIKELY_NOT, need(guide("solo si tienes hijos a tu cargo"), "hijos" to Answer.NO))
     }
 
     @Test fun `la IA no puede declararse respaldada por el PDF`() {
         val g = Relevance.verify(FormGuide(listOf(Question("hijos", "")), listOf(Rule(listOf("h1"), listOf("hijos"), "frase que no esta aqui", RuleSource.PDF))), pdf)
-        assertEquals(Need.DOUBT, need(g, "hijos" to Answer.NO))
+        assertEquals(Need.LIKELY_NOT, need(g, "hijos" to Answer.NO))
     }
 
     @Test fun `no lo se, sin contestar o pregunta inexistente quedan en duda`() {
@@ -84,7 +84,7 @@ class RelevanceTest {
         assertEquals(listOf(listOf("a"), listOf("b")), g.rules.map { it.fieldIds })
         assertEquals(listOf(RuleSource.PDF, RuleSource.AI), g.rules.map { it.source })
         assertEquals(Need.NOT_NEEDED, Relevance.needOf("a", g, mapOf("q3" to Answer.NO)))
-        assertEquals(Need.DOUBT, Relevance.needOf("b", g, mapOf("q2" to Answer.NO)))
+        assertEquals(Need.LIKELY_NOT, Relevance.needOf("b", g, mapOf("q2" to Answer.NO)))
     }
 
     @Test fun `una pregunta que no existe deja el campo en duda`() {
@@ -107,7 +107,7 @@ class RelevanceTest {
         val f = field("h1")
         assertTrue(Relevance.explain(f, guide(), mapOf("hijos" to Answer.NO))!!.contains("Lo dice el formulario: «$real»"))
         assertTrue(Relevance.explain(f, guide(), emptyMap())!!.contains("¿Hijos?"))
-        assertTrue(Relevance.explain(f, guide("no esta en el papel"), mapOf("hijos" to Answer.NO))!!.contains("nadie lo ha comprobado"))
+        assertTrue(Relevance.explain(f, guide("no esta en el papel"), mapOf("hijos" to Answer.NO))!!.contains("No se ha podido comprobar"))
         assertTrue(Relevance.explain(f, guide(anyOf = emptyList()), emptyMap())!!.isNotBlank())
         assertEquals(null, Relevance.explain(f, guide(), mapOf("hijos" to Answer.YES)))
         assertEquals(null, Relevance.explain(field("x"), guide(), emptyMap()))

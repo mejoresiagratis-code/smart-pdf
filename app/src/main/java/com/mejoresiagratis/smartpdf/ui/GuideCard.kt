@@ -84,7 +84,7 @@ fun GuideSheet(
             action = { BetaTag() },
         )
         if (guide.rules.any { it.source == RuleSource.AI }) {
-            Notice("Una parte está sin comprobar. En esas casillas verás un aviso y seguirán contando como pendientes.")
+            Notice("Una parte no se ha podido comprobar en el PDF. También sale en gris: míralo antes de presentarlo.")
         }
         guide.questions.filter { it.group.isNotEmpty() }.groupBy { it.group }.values.forEach { options ->
             Text("¿Qué trámite vas a hacer?", style = MaterialTheme.typography.titleSmall)

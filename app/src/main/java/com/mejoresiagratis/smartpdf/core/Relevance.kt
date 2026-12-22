@@ -76,13 +76,19 @@ enum class Need {
     NEEDED,
     /** No se sabe: sigue pendiente. */
     DOUBT,
+    /** Las respuestas dicen que no hace falta, pero la regla es de la IA y no se ha podido comprobar. */
+    LIKELY_NOT,
     /** Una regla respaldada dice que no hace falta. */
-    NOT_NEEDED,
+    NOT_NEEDED;
+
+    /** Se ve en gris y no cuenta como pendiente. */
+    val skip get() = this == LIKELY_NOT || this == NOT_NEEDED
 }
 
 /**
- * Qué campos hacen falta según las respuestas. Ante cualquier duda, el campo sigue pendiente:
- * decir que algo no hace falta cuando sí hace falta es el error caro.
+ * Qué campos hacen falta según las respuestas. Lo que no hace falta sale en gris y deja de contar,
+ * pero nunca se borra, y si no se ha podido comprobar en el PDF se avisa en la ficha y antes de generar.
+ * Sin una respuesta clara, el campo sigue pendiente.
  */
 object Relevance {
 
@@ -141,13 +147,14 @@ object Relevance {
             when {
                 Answer.YES in a -> Need.NEEDED
                 a.isEmpty() || Answer.UNKNOWN in a -> Need.DOUBT
-                r.source == RuleSource.AI -> Need.DOUBT
+                r.source == RuleSource.AI -> Need.LIKELY_NOT
                 else -> Need.NOT_NEEDED
             }
         }
         return when {
             Need.NEEDED in results -> Need.NEEDED
             Need.DOUBT in results -> Need.DOUBT
+            Need.LIKELY_NOT in results -> Need.LIKELY_NOT
             else -> Need.NOT_NEEDED
         }
     }
@@ -176,9 +183,13 @@ object Relevance {
     fun explain(field: FormField, guide: FormGuide?, answers: Map<String, Answer>): String? {
         if (field.office) return "Según la IA, esto lo rellena la oficina y no tú. Si no es así, puedes escribir igual."
         val need = needOf(field, guide, answers)
-        if (guide == null || (need != Need.DOUBT && need != Need.NOT_NEEDED)) return null
+        if (guide == null || (need != Need.DOUBT && !need.skip)) return null
         val rules = guide.rules.filter { field.id in it.fieldIds }
         if (need == Need.NOT_NEEDED) return "Según tus respuestas, no te hace falta. " + backing(rules.first(), guide)
+        if (need == Need.LIKELY_NOT) {
+            return "Según tus respuestas, no parece que te haga falta. No se ha podido comprobar en el PDF: míralo antes de presentarlo. " +
+                backing(rules.first { it.source == RuleSource.AI }, guide)
+        }
         val open = guide.questions.firstOrNull { q ->
             rules.any { q.id in it.anyOf } && (answers[q.id] ?: Answer.UNKNOWN) == Answer.UNKNOWN
         }
@@ -186,8 +197,7 @@ object Relevance {
             return if (open.group.isNotEmpty()) "Depende del trámite que vayas a hacer. Elígelo arriba, en la tarjeta del trámite."
             else "Depende de tu caso: ${open.text}"
         }
-        return "Puede que no te haga falta, pero nadie lo ha comprobado: decide tú. " +
-            backing(rules.firstOrNull { it.source == RuleSource.AI } ?: rules.first(), guide)
+        return "No se sabe si te hace falta: decide tú. " + backing(rules.first(), guide)
     }
 
     private fun backing(r: Rule, guide: FormGuide): String {
@@ -236,7 +246,7 @@ object Relevance {
         guide: FormGuide?,
         answers: Map<String, Answer>,
     ): List<FormField> = fields.filter {
-        needOf(it, guide, answers) != Need.NOT_NEEDED || !values[it.id]?.value.isNullOrBlank()
+        !needOf(it, guide, answers).skip || !values[it.id]?.value.isNullOrBlank()
     }
 }
 

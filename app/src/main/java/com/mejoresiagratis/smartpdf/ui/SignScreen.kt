@@ -73,7 +73,9 @@ import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.Need
 import com.mejoresiagratis.smartpdf.core.counted
+import com.mejoresiagratis.smartpdf.core.needOf
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.sign.SignatureCanvas
 import com.mejoresiagratis.smartpdf.sign.SignatureCropDialog
@@ -290,10 +292,14 @@ private fun beforeGenerating(s: Session): List<String> {
     val fields = s.schema.visible
     val p = Progress.of(s.counted, s.values)
     val invalid = fields.count { f -> s.values[f.id]?.let { Progress.isInvalidManual(it) } == true }
+    val unchecked = fields.count { f -> s.needOf(f) == Need.LIKELY_NOT && s.values[f.id]?.value.isNullOrBlank() }
     return listOfNotNull(
         "No has puesto ninguna firma.".takeIf { s.placements.none { it.kind == SpotKind.SIGNATURE } },
         p.review.takeIf { it > 0 }?.let { if (it == 1) "Hay 1 dato propuesto sin revisar." else "Hay $it datos propuestos sin revisar." },
         invalid.takeIf { it > 0 }?.let { if (it == 1) "1 dato que escribiste no pasa la comprobación." else "$it datos que escribiste no pasan la comprobación." },
+        unchecked.takeIf { it > 0 }?.let {
+            if (it == 1) "1 casilla en gris no se ha podido comprobar en el PDF." else "$it casillas en gris no se han podido comprobar en el PDF."
+        },
         p.empty.takeIf { it > 0 }?.let { if (it == 1) "Queda 1 campo vacío." else "Quedan $it campos vacíos." },
     )
 }
