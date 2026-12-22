@@ -24,6 +24,7 @@ import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormGuide
 import com.mejoresiagratis.smartpdf.core.FormSchema
 import com.mejoresiagratis.smartpdf.core.FormSmarts
+import com.mejoresiagratis.smartpdf.core.Initials
 import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
@@ -803,6 +804,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             s.copy(placements = s.placements + add)
         }
+    }
+
+    /** Iniciales en todas las páginas que aún no las tengan. Se deshace de una vez. */
+    fun initialsOnEveryPage(initials: SignatureData) {
+        val s = _state.value.session ?: return
+        val (w, h) = defaultSize(SpotKind.INITIALS, initials)
+        val boxes = Initials.everyPage(s.schema.pageSizes, s.placements, s.spots, s.schema.visible.map { it.box }, w, h)
+        if (boxes.isEmpty()) { say("Todas las páginas tienen ya tus iniciales"); return }
+        pushUndo()
+        mutate { cur ->
+            cur.copy(placements = cur.placements + boxes.map { Placement("p" + UUID.randomUUID().toString().take(6), it, SpotKind.INITIALS) })
+        }
+        say(if (boxes.size == 1) "Iniciales puestas en 1 página" else "Iniciales puestas en ${boxes.size} páginas")
     }
 
     fun movePlacement(id: String, box: Box) { pushUndo(); mutateMove(id, box) }

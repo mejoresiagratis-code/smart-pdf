@@ -40,7 +40,8 @@ La primera vez, al terminar la guía, la app pide elegir y lo recuerda. Con IA, 
    aportar (EX-03, EX-07, EX-11 y nacionalidad), que cambia con las respuestas también sin IA.
    Con IA, la documentación que no aplica según las respuestas también se oculta, y se puede volver a ver.
 4. **Firmar.** Vista previa con los datos puestos, huecos de firma sugeridos, «Firmar en todos»
-   y colocación libre (mantener pulsado). Firma dibujada o desde foto, iniciales y fecha.
+   y colocación libre (mantener pulsado). Firma dibujada, escrita con el teclado o
+   desde foto, iniciales (una a una o en todas las páginas de una vez) y fecha.
 5. **Generar** el PDF final (aplanado), guardarlo en el móvil o compartirlo. Avisa antes si falta la firma o quedan datos.
 
 Colores de estado: verde confirmado · azul escrito por ti · ámbar revisar · rojo vacío · gris no te hace falta.

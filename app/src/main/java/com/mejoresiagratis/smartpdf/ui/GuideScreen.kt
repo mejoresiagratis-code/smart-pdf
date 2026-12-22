@@ -66,7 +66,7 @@ private val STEPS = listOf(
     GuideStep(
         R.drawable.ilus_signature,
         "Firma donde quieras",
-        "Crea tu firma a mano o con una foto. Colócala con una pulsación larga; puedes moverla o deshacer.",
+        "Crea tu firma a mano, escrita o con una foto. Colócala con una pulsación larga; puedes moverla o deshacer.",
     ),
     GuideStep(
         R.drawable.ilus_done,
