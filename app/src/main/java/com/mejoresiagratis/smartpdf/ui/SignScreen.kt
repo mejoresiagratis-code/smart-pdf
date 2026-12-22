@@ -73,6 +73,7 @@ import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.counted
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.sign.SignatureCanvas
 import com.mejoresiagratis.smartpdf.sign.SignatureCropDialog
@@ -287,7 +288,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
 /** Lo que conviene saber antes de dar el PDF por terminado. Vacío = todo en orden. */
 private fun beforeGenerating(s: Session): List<String> {
     val fields = s.schema.visible
-    val p = Progress.of(fields, s.values)
+    val p = Progress.of(s.counted, s.values)
     val invalid = fields.count { f -> s.values[f.id]?.let { Progress.isInvalidManual(it) } == true }
     return listOfNotNull(
         "No has puesto ninguna firma.".takeIf { s.placements.none { it.kind == SpotKind.SIGNATURE } },

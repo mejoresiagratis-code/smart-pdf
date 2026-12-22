@@ -63,6 +63,8 @@ data class FormField(
     val comb: Boolean = false,
     /** La persona lo ha quitado (falso positivo). Se guarda para no volver a proponerlo. */
     val hidden: Boolean = false,
+    /** Lo rellena la oficina, no la persona. Se ve en gris y no cuenta como pendiente. */
+    val office: Boolean = false,
     /**
      * Clave de enlace: los campos con la misma clave llevan el mismo dato (la fecha repetida en
      * cada página, el NIF en la cabecera…). Rellenar uno rellena todos. Vacía = sin enlace.
@@ -116,8 +118,12 @@ data class FormSchema(
     val profile: DocProfile? = null,
     /** Huecos de firma que propone la IA al ver las páginas. */
     val aiSpots: List<SignSpot> = emptyList(),
+    /** Qué campos hacen falta según el trámite. null = no se sabe; sin preguntas = no hay nada que preguntar. */
+    val guide: FormGuide? = null,
 ) {
     val visible get() = fields.filter { !it.hidden }
+    /** Los que rellena la persona: en estos se proponen datos. */
+    val fillable get() = visible.filter { !it.office }
 }
 
 // ------------------------------------------------------------------------------------------
@@ -238,6 +244,8 @@ data class Session(
     val docs: List<SourceDoc> = emptyList(),
     /** Con qué se identifica quien rellena (DNI, NIE o CIF): filtra la documentación que se pide. */
     val idKind: DocKind? = null,
+    /** Trámite elegido y respuestas sobre el caso de la persona. */
+    val answers: Map<String, Answer> = emptyMap(),
     val values: Map<String, FieldValue> = emptyMap(),
     val spots: List<SignSpot> = emptyList(),
     val placements: List<Placement> = emptyList(),

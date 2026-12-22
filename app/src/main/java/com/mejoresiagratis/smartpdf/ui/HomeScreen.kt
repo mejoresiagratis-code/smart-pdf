@@ -35,6 +35,7 @@ import com.mejoresiagratis.smartpdf.core.AiErrors
 import com.mejoresiagratis.smartpdf.core.DocStatus
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.counted
 import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
 import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 import androidx.compose.foundation.clickable
@@ -245,8 +246,7 @@ private fun Hero(busy: String?, withAi: Boolean, onOpen: () -> Unit) {
 
 @Composable
 private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
-    val visible = s.schema.visible
-    val progress = Progress.of(visible, s.values)
+    val progress = Progress.of(s.counted, s.values)
     val total = progress.total
     val done = progress.ready
     val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }

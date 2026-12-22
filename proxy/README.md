@@ -26,6 +26,7 @@ esfuerzo y límites.
 | `label_page` | Decir qué significa cada campo detectado en una página | Imagen de la página con los campos numerados + lista JSON |
 | `locate_fields` | Encontrar campos en páginas escaneadas sin texto | Imagen de la página |
 | `profile_doc` | Decir qué documento es y qué documentación hay que aportar | El PDF del formulario |
+| `guide_doc` | Decir qué trámites permite el formulario y qué campos hacen falta en cada caso | El PDF del formulario + lista de campos |
 | `extract_doc` | Buscar los datos de todos los campos en UN documento | Fotos o PDF del documento |
 
 Cada respuesta es JSON validado contra el esquema que manda la app (`output_config.format`).

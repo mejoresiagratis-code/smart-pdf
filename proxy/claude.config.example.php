@@ -16,6 +16,7 @@ return [
         'extract_doc'   => 'claude-opus-5-5',
         'locate_fields' => 'claude-opus-5-5',
         'profile_doc'   => 'claude-opus-5-5',
+        'guide_doc'     => 'claude-opus-5-5',
     ],
     // Esfuerzo de razonamiento por tarea: low | medium | high.
     'effort' => [
@@ -23,6 +24,7 @@ return [
         'extract_doc'   => 'medium',
         'locate_fields' => 'medium',
         'profile_doc'   => 'low',
+        'guide_doc'     => 'medium',
     ],
     'max_tokens' => 16000,
     'api_version' => '2026-10-21',

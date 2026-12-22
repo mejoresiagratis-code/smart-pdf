@@ -5,6 +5,7 @@ import com.mejoresiagratis.smartpdf.ai.ClaudeProxy
 import com.mejoresiagratis.smartpdf.ai.DocExtractor
 import com.mejoresiagratis.smartpdf.ai.DocProfiler
 import com.mejoresiagratis.smartpdf.ai.FieldLabeler
+import com.mejoresiagratis.smartpdf.ai.GuideBuilder
 import com.mejoresiagratis.smartpdf.data.Settings
 import com.mejoresiagratis.smartpdf.data.Storage
 import com.mejoresiagratis.smartpdf.pdf.PdfAnalyzer
@@ -20,6 +21,7 @@ class AppContainer(app: Application) {
     val labeler = FieldLabeler(proxy)
     val extractor = DocExtractor(proxy)
     val profiler = DocProfiler(proxy, extractor)
+    val guides = GuideBuilder(proxy, extractor)
     val filler = PdfFiller { app.assets.open(PdfFiller.FONT_ASSET) }
 }
 

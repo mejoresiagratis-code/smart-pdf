@@ -1,0 +1,87 @@
+package com.mejoresiagratis.smartpdf.ai
+
+import com.mejoresiagratis.smartpdf.core.FieldType
+import com.mejoresiagratis.smartpdf.core.FormField
+import com.mejoresiagratis.smartpdf.core.FormGuide
+import com.mejoresiagratis.smartpdf.core.RawQuestion
+import com.mejoresiagratis.smartpdf.core.RawRule
+import com.mejoresiagratis.smartpdf.core.Relevance
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import java.io.File
+
+/**
+ * Una llamada por formulario: qué trámites permite y qué campos hacen falta solo en algunos casos.
+ *
+ * La IA propone y el código comprueba: una regla solo sirve para decir «no te hace falta» si la
+ * frase en la que se apoya está de verdad en el texto del PDF ([Relevance.verify]). Si no, el campo
+ * queda en duda y sigue pendiente.
+ */
+class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtractor) {
+
+    suspend fun build(pdf: File, fields: List<FormField>, pdfText: String): FormGuide {
+        if (fields.isEmpty()) return FormGuide()
+        val blocks = loader.loadPdf(pdf)
+        if (blocks.isEmpty()) throw ClaudeException("No se pudo leer el PDF")
+        val list = fields.mapIndexed { i, f ->
+            buildString {
+                append("${i + 1}. p. ${f.box.page + 1} · ")
+                append(if (f.type == FieldType.CHECKBOX || f.type == FieldType.RADIO) "casilla" else "texto")
+                append(" · ${f.label.ifBlank { "sin nombre" }}")
+                if (f.group.isNotBlank() && f.group != f.acroName) append(" · apartado: ${f.group}")
+                if (f.owner.isNotBlank()) append(" · de: ${f.owner}")
+                if (f.meaning.isNotBlank()) append(" · ${f.meaning.take(120)}")
+            }
+        }
+        val out = proxy.call(
+            task = "guide_doc",
+            system = SYSTEM,
+            content = blocks + Block.Text("Campos del formulario:\n${list.joinToString("\n")}"),
+            schema = SCHEMA,
+        )
+        return Relevance.build(
+            questions = out.list("questions").map { RawQuestion(it.s("text"), it.b("procedure")) },
+            rules = out.list("rules").map { RawRule(it.ints("fields"), it.ints("only_if"), it.s("quote")) },
+            fieldIds = fields.map { it.id },
+            pdfText = pdfText,
+        )
+    }
+
+    private fun JsonObject.ints(key: String): List<Int> = (this[key] as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() }
+
+    companion object {
+        private val SYSTEM = """
+            Eres un gestor administrativo experto en trámites españoles. Recibes un formulario en PDF y la
+            lista numerada de sus campos. Tienes que decir qué campos hacen falta SOLO en algunos casos.
+
+            Devuelve:
+            - questions: preguntas para saber el caso de la persona, numeradas por su orden desde 1.
+              - procedure = true: uno de los trámites que permite este mismo formulario («Alta», «Baja»,
+                «Variación de datos»). Pon uno por cada opción, con su nombre corto, sin signos de
+                interrogación. Si el formulario sirve para un solo trámite, no pongas ninguno.
+              - procedure = false: pregunta de sí o no, corta y sencilla, sobre su situación («¿Actúas con
+                representante?», «¿Tienes hijos a tu cargo?»).
+              Solo las que cambien qué campos hay que rellenar. Máximo 8 sin contar los trámites.
+            - rules: cada regla dice que unos campos solo hacen falta si la respuesta a alguna de las
+              preguntas de only_if es «sí».
+              - fields: números de los campos.
+              - only_if: números de las preguntas.
+              - quote: la frase del PDF que lo dice, copiada letra por letra, seguida y entera, de al menos
+                cuatro palabras («SÓLO EN CASO DE ARRAIGO FAMILIAR»). Si el PDF no lo dice con palabras,
+                déjala vacía: no la inventes, no la resumas y no juntes trozos separados.
+
+            Decir que un campo no hace falta cuando sí hace falta es un error grave. Ante la duda, no pongas
+            la regla. No pongas reglas para los campos que se rellenan siempre, ni para las casillas con las
+            que se elige el trámite. Si un campo hace falta en varios casos, ponlos todos en only_if.
+            Si no hay nada condicionado, devuelve las dos listas vacías. Escribe en español.
+        """.trimIndent()
+
+        private val SCHEMA: JsonObject = obj(
+            "questions" to arr(obj("text" to str(), "procedure" to bool())),
+            "rules" to arr(obj("fields" to arr(int()), "only_if" to arr(int()), "quote" to str())),
+        )
+    }
+}

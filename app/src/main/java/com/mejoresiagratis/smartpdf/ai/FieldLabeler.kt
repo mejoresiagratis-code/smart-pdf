@@ -141,7 +141,7 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
             val idx = r.i("n") - 1
             val f = onPage.getOrNull(idx) ?: continue
             val format = r.s("format").takeIf { it in Normalize.FORMATS } ?: "text"
-            val hide = r.b("not_for_user") || r.b("false_positive")
+            val hide = r.b("false_positive")
             updates[f.id] = { cur ->
                 cur.copy(
                     label = r.s("label").ifBlank { cur.label },
@@ -152,6 +152,7 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
                     confidence = confidence(r.s("confidence")),
                     type = if (cur.type == FieldType.TEXT && format == "date") FieldType.DATE else cur.type,
                     hidden = hide,
+                    office = r.b("not_for_user"),
                     linkKey = r.s("link_key"),
                     today = todayOf(r.s("today")),
                     dateFormat = r.s("date_format"),

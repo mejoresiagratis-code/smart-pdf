@@ -10,10 +10,10 @@ class RelevanceTest {
     private val real = "hijos o descendientes MENORES de 25 anos que conviven con el perceptor"
 
     private fun guide(quote: String = real, anyOf: List<String> = listOf("hijos")) = Relevance.verify(
-        Guide(listOf(Question("hijos", "¿Hijos?"), Question("otra", "¿Otra?")), listOf(Rule(listOf("h1"), anyOf, quote))), pdf
+        FormGuide(listOf(Question("hijos", "¿Hijos?"), Question("otra", "¿Otra?")), listOf(Rule(listOf("h1"), anyOf, quote))), pdf
     )
 
-    private fun need(g: Guide, vararg a: Pair<String, Answer>) = Relevance.needOf("h1", g, mapOf(*a))
+    private fun need(g: FormGuide, vararg a: Pair<String, Answer>) = Relevance.needOf("h1", g, mapOf(*a))
 
     @Test fun `la frase se busca sin acentos ni saltos de linea`() {
         assertTrue(Relevance.quoteInText(real, pdf))
@@ -32,7 +32,7 @@ class RelevanceTest {
     }
 
     @Test fun `la IA no puede declararse respaldada por el PDF`() {
-        val g = Relevance.verify(Guide(listOf(Question("hijos", "")), listOf(Rule(listOf("h1"), listOf("hijos"), "frase que no esta aqui", RuleSource.PDF))), pdf)
+        val g = Relevance.verify(FormGuide(listOf(Question("hijos", "")), listOf(Rule(listOf("h1"), listOf("hijos"), "frase que no esta aqui", RuleSource.PDF))), pdf)
         assertEquals(Need.DOUBT, need(g, "hijos" to Answer.NO))
     }
 
@@ -55,7 +55,7 @@ class RelevanceTest {
     }
 
     @Test fun `elegir un tramite descarta los otros y quitarlo los deja en duda`() {
-        val g = Guide(listOf(Question("alta", "", "t"), Question("baja", "", "t"), Question("hijos", "")))
+        val g = FormGuide(listOf(Question("alta", "", "t"), Question("baja", "", "t"), Question("hijos", "")))
         val a = Relevance.answer(g, mapOf("hijos" to Answer.YES), "alta", Answer.YES)
         assertEquals(mapOf("hijos" to Answer.YES, "alta" to Answer.YES, "baja" to Answer.NO), a)
         val b = Relevance.answer(g, a, "baja", Answer.YES)
@@ -70,5 +70,46 @@ class RelevanceTest {
         val v = mapOf("h1" to Merger.manual(fields[1], "2010", null))
         assertEquals(2, Relevance.counted(fields, v, guide(), no).size)
         assertEquals(2, Relevance.counted(fields, emptyMap(), guide(), emptyMap()).size)
+    }
+
+    private fun field(id: String) = FormField(id = id, box = Box(0, 0f, 0f, 9f, 9f))
+
+    @Test fun `lo que contesta la IA se pasa por numero y se comprueba`() {
+        val g = Relevance.build(
+            listOf(RawQuestion("Alta", true), RawQuestion("Baja", true), RawQuestion("¿Hijos?", false), RawQuestion("¿Sobra?", false)),
+            listOf(RawRule(listOf(1, 99), listOf(3), real), RawRule(listOf(2), listOf(2), "causa que no sale en el papel")),
+            listOf("a", "b"), pdf,
+        )
+        assertEquals(listOf("q1", "q2", "q3"), g.questions.map { it.id })
+        assertEquals(listOf(listOf("a"), listOf("b")), g.rules.map { it.fieldIds })
+        assertEquals(listOf(RuleSource.PDF, RuleSource.AI), g.rules.map { it.source })
+        assertEquals(Need.NOT_NEEDED, Relevance.needOf("a", g, mapOf("q3" to Answer.NO)))
+        assertEquals(Need.DOUBT, Relevance.needOf("b", g, mapOf("q2" to Answer.NO)))
+    }
+
+    @Test fun `una pregunta que no existe deja el campo en duda`() {
+        val g = Relevance.build(listOf(RawQuestion("¿Hijos?", false)), listOf(RawRule(listOf(1), listOf(1, 7), real)), listOf("a"), pdf)
+        assertEquals(Need.DOUBT, Relevance.needOf("a", g, mapOf("q1" to Answer.NO)))
+    }
+
+    @Test fun `sin reglas no se pregunta nada`() {
+        val g = Relevance.build(listOf(RawQuestion("Alta", true), RawQuestion("Baja", true)), emptyList(), listOf("a"), pdf)
+        assertEquals(FormGuide(), g)
+    }
+
+    @Test fun `lo de la oficina no cuenta, tampoco sin guia`() {
+        val fields = listOf(field("n"), field("o").copy(office = true))
+        assertEquals(listOf("n"), Relevance.counted(fields, emptyMap(), null, emptyMap()).map { it.id })
+        assertTrue(Relevance.explain(fields[1], null, emptyMap())!!.contains("oficina"))
+    }
+
+    @Test fun `se explica quien dice que no hace falta`() {
+        val f = field("h1")
+        assertTrue(Relevance.explain(f, guide(), mapOf("hijos" to Answer.NO))!!.contains("Lo dice el formulario: «$real»"))
+        assertTrue(Relevance.explain(f, guide(), emptyMap())!!.contains("¿Hijos?"))
+        assertTrue(Relevance.explain(f, guide("no esta en el papel"), mapOf("hijos" to Answer.NO))!!.contains("nadie lo ha comprobado"))
+        assertTrue(Relevance.explain(f, guide(anyOf = emptyList()), emptyMap())!!.isNotBlank())
+        assertEquals(null, Relevance.explain(f, guide(), mapOf("hijos" to Answer.YES)))
+        assertEquals(null, Relevance.explain(field("x"), guide(), emptyMap()))
     }
 }

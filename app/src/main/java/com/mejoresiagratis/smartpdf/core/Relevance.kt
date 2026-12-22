@@ -33,7 +33,23 @@ data class Rule(
 
 /** Preguntas y reglas de un formulario concreto. */
 @Serializable
-data class Guide(val questions: List<Question> = emptyList(), val rules: List<Rule> = emptyList())
+data class FormGuide(
+    val questions: List<Question> = emptyList(),
+    val rules: List<Rule> = emptyList(),
+    /** Día en que una persona revisó la ficha («3-1-2027»). Vacío: no viene de una ficha revisada. */
+    val reviewedOn: String = "",
+) {
+    companion object {
+        /** Grupo de las preguntas que son el trámite que se quiere hacer. */
+        const val PROCEDURE = "tramite"
+    }
+}
+
+/** Pregunta tal como la propone la IA. [procedure]: es uno de los trámites que permite el formulario. */
+data class RawQuestion(val text: String, val procedure: Boolean)
+
+/** Regla tal como la propone la IA: números de campo y de pregunta, y la frase en la que se apoya. */
+data class RawRule(val fields: List<Int>, val onlyIf: List<Int>, val quote: String)
 
 enum class Need {
     /** No hay ninguna regla sobre el campo: se trata como hasta ahora. */
@@ -65,7 +81,7 @@ object Relevance {
     }
 
     /** Lo que propone la IA solo cuenta como «lo dice el PDF» si su frase está de verdad en él. */
-    fun verify(guide: Guide, pdfText: String): Guide = guide.copy(
+    fun verify(guide: FormGuide, pdfText: String): FormGuide = guide.copy(
         rules = guide.rules.map { r ->
             if (r.source == RuleSource.REVIEWED) r
             else r.copy(source = if (quoteInText(r.quote, pdfText)) RuleSource.PDF else RuleSource.AI)
@@ -73,7 +89,7 @@ object Relevance {
     )
 
     /** Contesta una pregunta. Un «sí» descarta las demás de su grupo; quitarlo las deja sin contestar. */
-    fun answer(guide: Guide, answers: Map<String, Answer>, id: String, value: Answer): Map<String, Answer> {
+    fun answer(guide: FormGuide, answers: Map<String, Answer>, id: String, value: Answer): Map<String, Answer> {
         val group = guide.questions.firstOrNull { it.id == id }?.group.orEmpty()
         val out = answers.toMutableMap()
         if (group.isNotEmpty()) {
@@ -85,7 +101,7 @@ object Relevance {
         return out
     }
 
-    fun needOf(fieldId: String, guide: Guide, answers: Map<String, Answer>): Need {
+    fun needOf(fieldId: String, guide: FormGuide, answers: Map<String, Answer>): Need {
         val rules = guide.rules.filter { fieldId in it.fieldIds }
         if (rules.isEmpty()) return Need.NORMAL
         val known = guide.questions.map { it.id }.toSet()
@@ -105,6 +121,67 @@ object Relevance {
         }
     }
 
+    /** Lo mismo para un campo entero: lo que rellena la oficina no le toca a la persona. */
+    fun needOf(field: FormField, guide: FormGuide?, answers: Map<String, Answer>): Need = when {
+        field.office -> Need.NOT_NEEDED
+        guide == null -> Need.NORMAL
+        else -> needOf(field.id, guide, answers)
+    }
+
+    /** Por qué un campo no hace falta o está en duda, y quién lo dice. null si no hay nada que explicar. */
+    fun explain(field: FormField, guide: FormGuide?, answers: Map<String, Answer>): String? {
+        if (field.office) return "Según la IA, esto lo rellena la oficina y no tú. Si no es así, puedes escribir igual."
+        val need = needOf(field, guide, answers)
+        if (guide == null || (need != Need.DOUBT && need != Need.NOT_NEEDED)) return null
+        val rules = guide.rules.filter { field.id in it.fieldIds }
+        if (need == Need.NOT_NEEDED) return "Según tus respuestas, no te hace falta. " + backing(rules.first(), guide)
+        val open = guide.questions.firstOrNull { q ->
+            rules.any { q.id in it.anyOf } && (answers[q.id] ?: Answer.UNKNOWN) == Answer.UNKNOWN
+        }
+        if (open != null) {
+            return if (open.group.isNotEmpty()) "Depende del trámite que vayas a hacer. Elígelo arriba, en la tarjeta del trámite."
+            else "Depende de tu caso: ${open.text}"
+        }
+        return "Puede que no te haga falta, pero nadie lo ha comprobado: decide tú. " +
+            backing(rules.firstOrNull { it.source == RuleSource.AI } ?: rules.first(), guide)
+    }
+
+    private fun backing(r: Rule, guide: FormGuide): String {
+        val quote = r.quote.trim().trim('«', '»', '"')
+        return when (r.source) {
+            RuleSource.PDF -> "Lo dice el formulario: «$quote»."
+            RuleSource.REVIEWED -> "Ficha revisada" + (if (guide.reviewedOn.isBlank()) "" else " el ${guide.reviewedOn}") + if (quote.isEmpty()) "." else ": «$quote»."
+            RuleSource.AI -> if (quote.isEmpty()) "" else "Se apoya en «$quote»."
+        }.trim()
+    }
+
+    /**
+     * Pasa a guía lo que contesta la IA. Las preguntas y los campos llegan por número (desde 1).
+     * Un número de pregunta que no existe se conserva como desconocido, para que la regla quede
+     * en duda en vez de descartar de más.
+     */
+    fun build(questions: List<RawQuestion>, rules: List<RawRule>, fieldIds: List<String>, pdfText: String): FormGuide {
+        fun qid(n: Int) = "q$n"
+        val kept = rules.mapNotNull { r ->
+            val ids = r.fields.mapNotNull { fieldIds.getOrNull(it - 1) }.distinct()
+            if (ids.isEmpty() || r.onlyIf.isEmpty()) null else Rule(ids, r.onlyIf.map(::qid).distinct(), r.quote.trim())
+        }
+        val used = kept.flatMap { it.anyOf }.toSet()
+        val procedures = questions.withIndex().filter { it.value.procedure }.map { qid(it.index + 1) }
+        // Los trámites se enseñan todos si alguno cambia algo: elegir uno descarta los demás.
+        val showProcedures = procedures.size > 1 && procedures.any { it in used }
+        val qs = questions.mapIndexedNotNull { i, q ->
+            val id = qid(i + 1)
+            when {
+                q.text.isBlank() -> null
+                id in procedures && showProcedures -> Question(id, q.text.trim(), FormGuide.PROCEDURE)
+                id in used -> Question(id, q.text.trim())
+                else -> null
+            }
+        }
+        return verify(FormGuide(qs, if (qs.isEmpty()) emptyList() else kept), pdfText)
+    }
+
     /**
      * Campos que cuentan para el progreso. Uno que no hace falta pero ya tiene valor sigue
      * contando, para que la persona lo vea.
@@ -112,9 +189,14 @@ object Relevance {
     fun counted(
         fields: List<FormField>,
         values: Map<String, FieldValue>,
-        guide: Guide,
+        guide: FormGuide?,
         answers: Map<String, Answer>,
     ): List<FormField> = fields.filter {
-        needOf(it.id, guide, answers) != Need.NOT_NEEDED || !values[it.id]?.value.isNullOrBlank()
+        needOf(it, guide, answers) != Need.NOT_NEEDED || !values[it.id]?.value.isNullOrBlank()
     }
 }
+
+fun Session.needOf(f: FormField): Need = Relevance.needOf(f, schema.guide, answers)
+
+/** Campos visibles que cuentan para saber si el trámite está terminado. */
+val Session.counted: List<FormField> get() = Relevance.counted(schema.visible, values, schema.guide, answers)

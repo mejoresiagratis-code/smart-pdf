@@ -7,27 +7,32 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mejoresiagratis.smartpdf.SmartPdfApp
 import com.mejoresiagratis.smartpdf.ai.FieldLabeler
+import com.mejoresiagratis.smartpdf.core.AiErrors
+import com.mejoresiagratis.smartpdf.core.Answer
 import com.mejoresiagratis.smartpdf.core.Box
 import com.mejoresiagratis.smartpdf.core.Candidate
 import com.mejoresiagratis.smartpdf.core.DocKind
 import com.mejoresiagratis.smartpdf.core.DocKinds
 import com.mejoresiagratis.smartpdf.core.DocStatus
+import com.mejoresiagratis.smartpdf.core.Fichas
 import com.mejoresiagratis.smartpdf.core.FieldSource
 import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FieldValue
 import com.mejoresiagratis.smartpdf.core.FormField
+import com.mejoresiagratis.smartpdf.core.FormGuide
 import com.mejoresiagratis.smartpdf.core.FormSchema
 import com.mejoresiagratis.smartpdf.core.FormSmarts
-import com.mejoresiagratis.smartpdf.core.SignSpot
-import com.mejoresiagratis.smartpdf.core.AiErrors
 import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
+import com.mejoresiagratis.smartpdf.core.Relevance
 import com.mejoresiagratis.smartpdf.core.Session
+import com.mejoresiagratis.smartpdf.core.SignSpot
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.ValueStatus
+import com.mejoresiagratis.smartpdf.core.counted
 import com.mejoresiagratis.smartpdf.data.AiMode
 import com.mejoresiagratis.smartpdf.sign.SignatureData
 import kotlinx.coroutines.Dispatchers
@@ -245,12 +250,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     failedPages = result.failedPages
                     if (schema.labeled || profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 }
+                val pdfText = analysis.words.joinToString(" ") { it.text }
+                schema = Fichas.apply(schema)
+                // Un PDF que se rellenó sin IA tampoco se manda ahora por su cuenta.
+                if (schema.guide == null && useAi && schema.labeled && !schema.withoutAi) {
+                    _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
+                    aiGuide(file, schema, pdfText)?.let { g ->
+                        schema = schema.copy(guide = g)
+                        withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
+                    }
+                }
                 val session = Session(
                     id = id,
                     pdfName = name,
                     pdfPath = file.absolutePath,
                     schema = schema,
-                    values = FormSmarts.applyToday(schema.visible, emptyMap(), today()),
+                    values = FormSmarts.applyToday(schema.fillable, emptyMap(), today()),
                     spots = signSpots(schema, analysis.spots),
                     createdAt = System.currentTimeMillis(),
                 )
@@ -262,6 +277,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     !useAi && analysis.pagesWithoutText.isNotEmpty() -> say(scannedText(analysis.pagesWithoutText))
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
                     schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
+                    !useAi && schema.guide == null -> say("No conozco este formulario, así que no sé qué casillas te tocan: rellena las que necesites.")
                 }
             } catch (e: Exception) {
                 say("No se pudo abrir el PDF: ${e.message ?: e.javaClass.simpleName}")
@@ -275,7 +291,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val s = withContext(Dispatchers.IO) { c.storage.load(id) } ?: return@launch say("No se encontró el trámite")
             undo.clear()
-            _state.update { it.copy(session = s, screen = Screen.CANVAS, output = null, undoSteps = 0) }
+            // Las fichas mejoran con cada versión: se usa la de ahora, no la que se guardó.
+            _state.update { it.copy(session = s.copy(schema = Fichas.apply(s.schema)), screen = Screen.CANVAS, output = null, undoSteps = 0) }
         }
     }
 
@@ -309,16 +326,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val failed = result.failedPages
                 // Las páginas que fallan esta vez conservan lo que ya se sabía de ellas.
                 val kept = s.schema.fields.filter { it.source != FieldSource.USER && it.box.page in failed }
-                val schema = result.schema.copy(
+                val labeled = result.schema.copy(
                     fields = result.schema.fields.filter { it.box.page !in failed } + kept + keepUser,
                     aiSpots = result.schema.aiSpots + s.schema.aiSpots.filter { it.box.page in failed },
                     profile = profile,
                 )
                 if (failed.isNotEmpty()) say(failedPagesText(failed))
+                var schema = Fichas.apply(labeled)
+                if (schema.guide == null) {
+                    _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
+                    schema = schema.copy(guide = aiGuide(file, schema, analysis.words.joinToString(" ") { it.text }))
+                }
                 withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
                 mutate {
                     it.copy(
                         schema = schema,
+                        // Con otras preguntas, las respuestas de antes ya no valen.
+                        answers = if (schema.guide?.questions == it.schema.guide?.questions) it.answers else emptyMap(),
                         values = smartMerge(schema, matchesOf(it), it.values),
                         spots = signSpots(schema, analysis.spots),
                     )
@@ -330,6 +354,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(busy = null) }
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------
+    // Qué casillas hacen falta
+    // ------------------------------------------------------------------------------------
+
+    /** null si no se pudo: el lienzo ofrece intentarlo otra vez. */
+    private suspend fun aiGuide(file: File, schema: FormSchema, pdfText: String): FormGuide? =
+        runCatching { c.guides.build(file, schema.fillable, pdfText) }.getOrNull()
+
+    /** Para los trámites que se abrieron antes de que la app supiera hacer esto. */
+    fun findGuide() {
+        if (settings.aiOn) withConsent { doFindGuide() }
+    }
+
+    private fun doFindGuide() {
+        val s = _state.value.session ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
+            try {
+                val file = File(s.pdfPath)
+                val words = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }.words
+                val guide = c.guides.build(file, s.schema.fillable, words.joinToString(" ") { it.text })
+                aiWorked(true)
+                if (guide.questions.isEmpty()) say("Este formulario no dice que haya casillas solo para algunos casos.")
+                mutateNow { if (it.id == s.id) it.copy(schema = it.schema.copy(guide = guide), answers = emptyMap()) else it }
+                rememberSchema()
+            } catch (e: Exception) {
+                aiWorked(false)
+                say("No se pudo ver qué casillas hacen falta: ${e.message}")
+            } finally {
+                _state.update { it.copy(busy = null) }
+            }
+        }
+    }
+
+    fun answer(questionId: String, value: Answer) = mutate { s ->
+        val g = s.schema.guide ?: return@mutate s
+        s.copy(answers = Relevance.answer(g, s.answers, questionId, value))
     }
 
     private fun scannedText(pages: List<Int>): String {
@@ -346,13 +409,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Cruza los documentos y vuelve a poner la fecha de hoy donde se pide y sigue vacía. */
     private fun smartMerge(schema: FormSchema, matches: List<Match>, prev: Map<String, FieldValue>): Map<String, FieldValue> =
-        FormSmarts.applyToday(schema.visible, Merger.merge(schema.visible, matches, prev), today())
+        // Lo que la persona escribiera en un hueco de la oficina se conserva, pero ahí no se propone nada.
+        schema.visible.filter { it.office }.mapNotNull { f -> prev[f.id]?.let { f.id to it } }.toMap() +
+            FormSmarts.applyToday(schema.fillable, Merger.merge(schema.fillable, matches, prev), today())
 
     /** Huecos de firma: los del PDF, los que ve la IA y, si falta, uno junto a cada fecha de firma. */
     private fun signSpots(schema: FormSchema, fromPdf: List<SignSpot>): List<SignSpot> {
         val all = fromPdf.toMutableList()
         for (sp in schema.aiSpots) if (all.none { PdfOverlap.near(it.box, sp.box) }) all += sp
-        return all + FormSmarts.signSpotsNearDates(schema.visible, all, schema.pageSizes)
+        return all + FormSmarts.signSpotsNearDates(schema.fillable, all, schema.pageSizes)
     }
 
     private fun today(): FormSmarts.Ymd {
@@ -409,7 +474,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setValue(f: FormField, value: String) {
         mutate { s ->
             val values = s.values.toMutableMap()
-            values.putAll(FormSmarts.setLinked(s.schema.visible, values, f, value))
+            values.putAll(FormSmarts.setLinked(s.schema.fillable, values, f, value))
             if (f.type == FieldType.RADIO && Merger.truthy(value) && f.group.isNotBlank()) {
                 s.schema.fields.filter { it.type == FieldType.RADIO && it.group == f.group && it.id != f.id }
                     .forEach { other -> values[other.id] = Merger.manual(other, "", values[other.id]) }
@@ -420,13 +485,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Se queda vacío a propósito, igual que sus campos enlazados. */
     fun leaveBlank(f: FormField) = mutate { s ->
-        val all = listOf(f) + FormSmarts.linked(s.schema.visible, f)
+        val all = listOf(f) + FormSmarts.linked(s.schema.fillable, f)
         s.copy(values = s.values + all.map { it.id to Merger.leaveBlank(it, s.values[it.id]) })
     }
 
     /** Da por terminados todos los campos que siguen vacíos. */
     fun leaveAllBlank() = mutate { s ->
-        val empty = s.schema.visible.filter { Progress.isPending(it, valueOf(s, it.id)) && valueOf(s, it.id).status == ValueStatus.EMPTY }
+        val empty = s.counted.filter { Progress.isPending(it, valueOf(s, it.id)) && valueOf(s, it.id).status == ValueStatus.EMPTY }
         s.copy(values = s.values + empty.map { it.id to Merger.leaveBlank(it, s.values[it.id]) })
     }
 
@@ -490,7 +555,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun extract(docId: String) {
         val doc = _state.value.session?.docs?.firstOrNull { it.id == docId } ?: return
-        val fields = _state.value.session?.schema?.visible.orEmpty()
+        val fields = _state.value.session?.schema?.fillable.orEmpty()
         mutateNow { s -> s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.READING, error = null) else it }) }
         try {
             val r = c.extractor.extract(doc, fields)
