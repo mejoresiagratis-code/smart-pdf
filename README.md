@@ -21,6 +21,9 @@ La primera vez, al terminar la guía, la app pide elegir y lo recuerda. Con IA, 
    («set-of-marks») y devuelve qué dato va, su formato y de quién es. Puede proponer huecos que
    el detector no vio. La persona puede corregir qué es cada campo, quitarlo o añadir uno nuevo
    manteniendo pulsado sobre la página. Lo corregido se recuerda por la huella del PDF.
+   El PDF se abre sin esperar a la IA: los nombres van saliendo página a página y, después, qué casillas
+   hacen falta. Lo que la persona escriba o corrija mientras tanto manda (`core/Reading.kt`). Los documentos
+   que añada esperan a que los campos tengan nombre, para buscar en ellos con el mismo acierto.
 3. **Añadir documentos** (DNI, recibos, escrituras… en PDF o foto). Antes se dice de qué tipo es (DNI, NIE,
    CIF…) y la lista de lo que falta se queda con lo de ese tipo (`core/DocKinds.kt`). Una llamada a Claude por
    documento, en paralelo. El cruce entre documentos se hace **en código** (`core/Merger.kt`):
@@ -65,6 +68,12 @@ Dos modos, en Ajustes:
 - **Servidor:** sin clave en el móvil y con el servidor escrito en Ajustes, la app habla con `proxy/claude.php`, que se sube al servidor junto a
 `claude.config.php` (copiado de `claude.config.example.php`, **no se sube al repo**). Ver
 `proxy/README.md`. En la app: Ajustes → servidor y clave de la app → «Probar conexión».
+
+## Cuánto tarda
+
+En Ajustes, «Cuánto tarda la IA» enseña el tiempo de cada paso (`core/AiTimes.kt`). Se guarda solo en el móvil, sin
+nombres de ficheros ni datos, y se puede copiar para comparar versiones. «Respuesta rápida» pide el mismo modelo
+con prioridad, a un precio mayor; viene apagada. Una llamada rechazada por saturación se repite sola (`core/Retry.kt`).
 
 ## Compilar
 

@@ -16,7 +16,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 class AppContainer(app: Application) {
     val settings = Settings(app)
     val storage = Storage(app)
-    val proxy = ClaudeProxy(settings)
+    val proxy = ClaudeProxy(settings, onTime = storage::addTime)
     val analyzer = PdfAnalyzer()
     val labeler = FieldLabeler(proxy)
     val extractor = DocExtractor(proxy)

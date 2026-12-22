@@ -13,6 +13,8 @@ import com.mejoresiagratis.smartpdf.core.FieldType
 import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.SourceDoc
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -32,7 +34,7 @@ class DocExtractor(private val proxy: ClaudeProxy) {
     data class Result(val docType: String, val matches: List<Match>)
 
     suspend fun extract(doc: SourceDoc, fields: List<FormField>): Result {
-        val blocks = load(File(doc.path), doc.mime)
+        val blocks = withContext(Dispatchers.IO) { load(File(doc.path), doc.mime) }
         if (blocks.isEmpty()) throw ClaudeException("No se pudo leer «${doc.name}»")
         val out = proxy.call(
             task = "extract_doc",
@@ -83,13 +85,15 @@ class DocExtractor(private val proxy: ClaudeProxy) {
     }
 
     private fun load(file: File, mime: String): List<Block> = when {
-        mime == "application/pdf" -> loadPdf(file)
+        mime == "application/pdf" -> readPdf(file)
         mime.startsWith("image/") -> listOfNotNull(loadImage(file))
         else -> emptyList()
     }
 
     /** PDF pequeño: se manda tal cual (Claude lee su texto y sus imágenes). Grande: se rasteriza. */
-    internal fun loadPdf(file: File): List<Block> {
+    internal suspend fun loadPdf(file: File): List<Block> = withContext(Dispatchers.IO) { readPdf(file) }
+
+    private fun readPdf(file: File): List<Block> {
         val pages = runCatching {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { PdfRenderer(it).use { r -> r.pageCount } }
         }.getOrDefault(0)

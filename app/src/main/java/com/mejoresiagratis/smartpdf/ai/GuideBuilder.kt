@@ -66,6 +66,7 @@ class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtrac
                 docs.forEachIndexed { i, d -> append("${i + 1}. ${d.name}. ${d.why}${if (d.mandatory) "" else " (solo en algunos casos)"}\n") }
             })),
             schema = DOCS_SCHEMA,
+            step = "doc_rules",
         )
         val extra = out.list("new_questions").mapIndexed { i, q -> Question("${DocRules.EXTRA_ID}${i + 1}", q.s("text").trim()) }
         val all = questions + extra
