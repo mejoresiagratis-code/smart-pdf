@@ -86,6 +86,7 @@ object Fichas {
                 Ficha.Section(Ficha.Band(1, 235f, 576f), listOf("socioformativo"), "SÓLO EN CASO DE ARRAIGO SOCIOFORMATIVO"),
             ),
             quotesInText = false,
+            reviewedOn = "22-12-2026",
         ),
         Ficha(
             hash = "df811dfa27cb1cc4405b37eaeeacc0dd38deb86de9acfbe6203e5dc47a673292",
