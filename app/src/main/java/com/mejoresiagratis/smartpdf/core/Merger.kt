@@ -104,11 +104,16 @@ object Merger {
         return FieldValue(
             fieldId = f.id,
             value = v,
-            status = if (v.isBlank()) ValueStatus.EMPTY else ValueStatus.MANUAL,
+            // Desmarcar una casilla también es una respuesta: los documentos no deben volver a marcarla.
+            status = if (v.isBlank() && !Progress.isBox(f)) ValueStatus.EMPTY else ValueStatus.MANUAL,
             candidates = prev?.candidates.orEmpty(),
             message = if (valid == false) Normalize.invalidMessage(f.format) else null,
         )
     }
+
+    /** La persona decide que este campo se queda vacío: deja de estar pendiente y no se rellena solo. */
+    fun leaveBlank(f: FormField, prev: FieldValue?): FieldValue =
+        FieldValue(f.id, "", ValueStatus.MANUAL, prev?.candidates.orEmpty())
 
     /**
      * Campos «gemelos»: mismo significado y mismo titular (p. ej. el nombre repetido en la

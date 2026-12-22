@@ -3,6 +3,10 @@ package com.mejoresiagratis.smartpdf.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -23,25 +27,46 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mejoresiagratis.smartpdf.core.Box as PdfBox
+import com.mejoresiagratis.smartpdf.core.Framing
 import com.mejoresiagratis.smartpdf.core.PageSize
 import com.mejoresiagratis.smartpdf.pdf.PdfPageRenderer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Convierte entre puntos PDF de una página y dp en pantalla. [scale] = dp por punto.
@@ -76,26 +101,106 @@ private fun pageBitmap(renderer: PdfPageRenderer, page: Int, widthPx: Int): Imag
 /**
  * Lista vertical de páginas con una capa encima para pintar campos, firmas, etc.
  * [zoom] multiplica el ancho de la página respecto al de la pantalla (1 = encaja).
+ * Con dos dedos se amplía sobre el punto que se está mirando; [onZoom] recibe el valor nuevo.
+ * [focus] es la celda que se está revisando: se centra al cambiar de celda y también cuando cambia
+ * el hueco disponible (al salir el teclado, por ejemplo).
  */
 @Composable
 fun PdfPages(
     file: File,
     pageSizes: List<PageSize>,
     zoom: Float,
+    onZoom: (Float) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
-    contentPadding: PaddingValues = PaddingValues(8.dp),
+    focus: PdfBox? = null,
     overlay: @Composable BoxScope.(PageMapper) -> Unit,
 ) {
     val renderer = rememberRenderer(file)
     val density = LocalDensity.current
-    BoxWithConstraints(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant)) {
-        val pageWidthDp = (maxWidth - 16.dp) * zoom
-        val hScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
+    // Mientras dura el gesto solo se escala lo ya pintado; las páginas se vuelven a dibujar al soltar.
+    var pinch by remember { mutableFloatStateOf(1f) }
+    var center by remember { mutableStateOf(Offset.Zero) }
+    var anchor by remember { mutableStateOf<ZoomAnchor?>(null) }
+    val currentZoom by rememberUpdatedState(zoom)
+    val currentOnZoom by rememberUpdatedState(onZoom)
+    var frame by remember { mutableStateOf(IntSize.Zero) }
+    val shownZoom = remember { floatArrayOf(zoom) }
+
+    suspend fun centerOn(box: PdfBox) {
+        val page = pageSizes.getOrNull(box.page) ?: return
+        val pad = with(density) { PAGE_PADDING.toPx() }
+        val gap = with(density) { PAGE_GAP.toPx() }
+        val margin = with(density) { 24.dp.toPx() }
+        val k = (frame.width - 2 * pad) * currentZoom / page.w // píxeles por punto
+        val x = Framing.offset(pad + box.x * k, box.w * k, frame.width, margin)
+        val y = Framing.offset(pad + gap + box.y * k, box.h * k, frame.height, margin)
+        coroutineScope {
+            if (currentZoom > 1f) launch { hScroll.animateScrollTo(x.coerceAtLeast(0)) }
+            listState.animateScrollToItem(box.page, y)
+        }
+    }
+
+    LaunchedEffect(zoom, focus) {
+        val pinched = anchor
+        val k = zoom / shownZoom[0]
+        anchor = null
+        shownZoom[0] = zoom
+        // Al ampliar con el botón, o al volver de una revisión, se conserva el centro de lo que se veía.
+        val target = pinched ?: if (k != 1f && focus == null) {
+            zoomAnchor(listState, hScroll.value, Offset(frame.width / 2f, frame.height / 2f), k)
+        } else null
+        withFrameNanos { } // espera a que las páginas tengan ya su tamaño nuevo
+        if (target != null) {
+            hScroll.scrollTo(target.x)
+            listState.scrollToItem(target.item, target.y)
+        }
+        if (focus != null) {
+            // Tras ampliar con los dedos manda lo que se ha encuadrado a mano, hasta que cambie el hueco.
+            snapshotFlow { frame }.drop(if (pinched != null) 1 else 0).collectLatest { if (it != IntSize.Zero) centerOn(focus) }
+        }
+    }
+    val pinchToZoom = Modifier.pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var pinching = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } >= 2) {
+                    if (!pinching) {
+                        pinching = true
+                        center = event.calculateCentroid(useCurrent = true)
+                    }
+                    pinch = (pinch * event.calculateZoom()).coerceIn(MIN_ZOOM / currentZoom, MAX_ZOOM / currentZoom)
+                }
+                if (pinching) event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+            if (pinching) {
+                val k = pinch
+                pinch = 1f
+                if (abs(k - 1f) > 0.02f) {
+                    // El punto que había entre los dedos se queda donde estaba.
+                    anchor = zoomAnchor(listState, hScroll.value, center, k)
+                    currentOnZoom(currentZoom * k)
+                }
+            }
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxSize().onSizeChanged { frame = it }.clipToBounds().background(MaterialTheme.colorScheme.surfaceVariant).then(pinchToZoom)) {
+        val pageWidthDp = (maxWidth - PAGE_PADDING * 2) * zoom
         LazyColumn(
             state = listState,
-            contentPadding = contentPadding,
-            modifier = Modifier.fillMaxSize().then(if (zoom > 1f) Modifier.horizontalScroll(hScroll) else Modifier),
+            contentPadding = PaddingValues(
+                start = PAGE_PADDING, end = PAGE_PADDING, top = PAGE_PADDING,
+                // Aire al final para que también se puedan centrar las celdas de abajo de la última página.
+                bottom = if (focus != null) maxHeight / 2 else PAGE_PADDING,
+            ),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = pinch
+                scaleY = pinch
+                transformOrigin = if (size.minDimension > 0f) TransformOrigin(center.x / size.width, center.y / size.height) else TransformOrigin.Center
+            }.then(if (zoom > 1f) Modifier.horizontalScroll(hScroll) else Modifier),
         ) {
             items(pageSizes.size) { index ->
                 val size = pageSizes[index]
@@ -103,7 +208,7 @@ fun PdfPages(
                 val widthPx = with(density) { pageWidthDp.toPx() }.toInt().coerceIn(200, 2600)
                 Box(
                     Modifier
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = PAGE_GAP)
                         .width(pageWidthDp)
                         .aspectRatio(size.w / size.h)
                         .background(Color.White),
@@ -129,6 +234,21 @@ fun PdfPages(
         }
     }
 }
+
+private val PAGE_PADDING = 8.dp
+private val PAGE_GAP = 6.dp
+private const val MIN_ZOOM = 1f
+private const val MAX_ZOOM = 3f
+
+/** Dónde hay que quedar después de ampliar: página, desplazamiento dentro de ella y horizontal. */
+private data class ZoomAnchor(val item: Int, val x: Int, val y: Int)
+
+/** Al multiplicar el tamaño por [k], el punto [at] de la pantalla se queda donde estaba. */
+private fun zoomAnchor(list: LazyListState, scrollX: Int, at: Offset, k: Float) = ZoomAnchor(
+    item = list.firstVisibleItemIndex,
+    x = ((scrollX + at.x) * k - at.x).toInt().coerceAtLeast(0),
+    y = ((list.firstVisibleItemScrollOffset + at.y) * k - at.y).toInt(),
+)
 
 /** Coloca un elemento sobre la caja PDF [b] dentro de la capa de su página. */
 fun Modifier.boxAt(m: PageMapper, b: PdfBox, minDp: Float = 12f): Modifier =

@@ -22,6 +22,7 @@ import com.mejoresiagratis.smartpdf.core.SignSpot
 import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
+import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SourceDoc
 import com.mejoresiagratis.smartpdf.core.SpotKind
@@ -158,7 +159,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
-    private fun say(msg: String) = _state.update { it.copy(message = msg) }
+    fun say(msg: String) = _state.update { it.copy(message = msg) }
 
     fun go(screen: Screen) {
         _state.update { it.copy(screen = screen) }
@@ -416,6 +417,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Se queda vacío a propósito, igual que sus campos enlazados. */
+    fun leaveBlank(f: FormField) = mutate { s ->
+        val all = listOf(f) + FormSmarts.linked(s.schema.visible, f)
+        s.copy(values = s.values + all.map { it.id to Merger.leaveBlank(it, s.values[it.id]) })
+    }
+
+    /** Da por terminados todos los campos que siguen vacíos. */
+    fun leaveAllBlank() = mutate { s ->
+        val empty = s.schema.visible.filter { Progress.isPending(it, valueOf(s, it.id)) && valueOf(s, it.id).status == ValueStatus.EMPTY }
+        s.copy(values = s.values + empty.map { it.id to Merger.leaveBlank(it, s.values[it.id]) })
+    }
+
     fun pickCandidate(f: FormField, cand: Candidate) = setValue(f, cand.value)
 
     // ------------------------------------------------------------------------------------
@@ -602,6 +615,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _state.update { it.copy(busy = null) }
             }
+        }
+    }
+
+    /** Copia el PDF final donde haya elegido la persona (Descargas, Drive…). */
+    fun saveCopy(target: Uri) {
+        val out = _state.value.output ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val stream = getApplication<Application>().contentResolver.openOutputStream(target, "wt") ?: error("sin acceso")
+                    stream.use { o -> out.inputStream().use { it.copyTo(o) } }
+                }.isSuccess
+            }
+            say(if (ok) "PDF guardado" else "No se pudo guardar el PDF. Prueba en otra carpeta.")
         }
     }
 

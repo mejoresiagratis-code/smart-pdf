@@ -32,8 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mejoresiagratis.smartpdf.core.DocStatus
+import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
-import com.mejoresiagratis.smartpdf.core.ValueStatus
 import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
 import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 import androidx.compose.foundation.clickable
@@ -53,6 +53,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -244,10 +245,9 @@ private fun Hero(busy: String?, withAi: Boolean, onOpen: () -> Unit) {
 @Composable
 private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
     val visible = s.schema.visible
-    val total = visible.size
-    val vals = visible.map { MainViewModel.valueOf(s, it.id) }
-    val done = vals.count { !needsAttention(it) }
-    val empty = vals.count { it.status == ValueStatus.EMPTY }
+    val progress = Progress.of(visible, s.values)
+    val total = progress.total
+    val done = progress.ready
     val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
     val date = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.createdAt))
     val (note, noteColor) = when {
@@ -271,7 +271,7 @@ private fun SessionCard(s: Session, onOpen: () -> Unit, onDelete: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(s.pdfName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (total > 0) ProgressSegments(done, total - done - empty, empty)
+                if (total > 0) ProgressSegments(done, progress.review, progress.empty)
                 Text(note, style = MaterialTheme.typography.labelMedium, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = onDelete) { Icon(Icons.Default.DeleteOutline, "Borrar", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -300,13 +300,15 @@ fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
         st.aiMode = if (useAi) AiMode.AI else AiMode.MANUAL
         vm.refreshAi()
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // Como en los ajustes del móvil: lo que cambias queda guardado al salir, sin un botón aparte.
+    val close = { save(); onClose() }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(
             topBar = {
                 TopAppBar(
                     title = { Text("Ajustes") },
-                    navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Cerrar sin guardar") } },
-                    actions = { TextButton(onClick = { save(); onClose() }) { Text("Guardar", style = MaterialTheme.typography.labelLarge) } },
+                    navigationIcon = { IconButton(onClick = close) { Icon(Icons.Default.Close, "Guardar y cerrar") } },
+                    actions = { TextButton(onClick = close) { Text("Listo", style = MaterialTheme.typography.labelLarge) } },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 )
             },
@@ -394,6 +396,9 @@ private fun SettingsSection(title: String, help: String?, content: @Composable (
 fun DoneScreen(vm: MainViewModel, state: UiState) {
     val ctx = LocalContext.current
     val out = state.output ?: return
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { target ->
+        if (target != null) vm.saveCopy(target)
+    }
     fun uri() = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", out)
     Scaffold(
         topBar = {
@@ -416,7 +421,8 @@ fun DoneScreen(vm: MainViewModel, state: UiState) {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = SmartPdf.fields.reviewText, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(8.dp))
-            PrimaryButton("Compartir", icon = Icons.Default.Share, modifier = Modifier.fillMaxWidth(), onClick = {
+            PrimaryButton("Guardar en el móvil", icon = Icons.Default.Download, onClick = { save.launch(out.name) }, modifier = Modifier.fillMaxWidth())
+            TonalButton("Compartir", icon = Icons.Default.Share, modifier = Modifier.fillMaxWidth(), onClick = {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "application/pdf"
                     putExtra(Intent.EXTRA_STREAM, uri())

@@ -26,9 +26,11 @@ La primera vez, la app obliga a elegir. Se cambia después en Ajustes, y un indi
    documento, en paralelo. El cruce entre documentos se hace **en código** (`core/Merger.kt`):
    normaliza, valida DNI/NIE/CIF/IBAN, detecta conflictos y nunca pisa lo escrito a mano.
    Cada valor muestra de qué documento y página sale.
+   Al revisar, el PDF se acerca y se centra en la celda, con la ficha debajo sin taparla
+   (`core/Framing.kt`). Una casilla sin marcar no cuenta como pendiente (`core/Progress.kt`).
 4. **Firmar.** Vista previa con los datos puestos, huecos de firma sugeridos, «Firmar en todos»
    y colocación libre (mantener pulsado). Firma dibujada o desde foto, iniciales y fecha.
-5. **Generar** el PDF final (aplanado) y compartirlo.
+5. **Generar** el PDF final (aplanado), guardarlo en el móvil o compartirlo. Avisa antes si falta la firma o quedan datos.
 
 Colores de estado: verde confirmado · azul escrito por ti · ámbar revisar · rojo vacío.
 
