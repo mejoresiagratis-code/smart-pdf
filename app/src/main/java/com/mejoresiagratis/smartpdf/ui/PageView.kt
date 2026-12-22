@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,11 +53,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mejoresiagratis.smartpdf.core.Box as PdfBox
+import com.mejoresiagratis.smartpdf.core.FieldType
+import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.Framing
 import com.mejoresiagratis.smartpdf.core.PageSize
 import com.mejoresiagratis.smartpdf.pdf.PdfPageRenderer
@@ -250,10 +255,60 @@ private fun zoomAnchor(list: LazyListState, scrollX: Int, at: Offset, k: Float) 
     y = ((list.firstVisibleItemScrollOffset + at.y) * k - at.y).toInt(),
 )
 
-/** Coloca un elemento sobre la caja PDF [b] dentro de la capa de su página. */
-fun Modifier.boxAt(m: PageMapper, b: PdfBox, minDp: Float = 12f): Modifier =
-    this.offset(x = m.x(b.x), y = m.y(b.y))
-        .size(width = maxOf(m.x(b.w), minDp.dp), height = maxOf(m.y(b.h), minDp.dp))
+/**
+ * Coloca un elemento sobre la caja PDF [b] dentro de la capa de su página. Si la caja es más pequeña
+ * que [minDp] (página sin ampliar), crece por igual hacia todos los lados: así sigue centrada en su sitio.
+ */
+fun Modifier.boxAt(m: PageMapper, b: PdfBox, minDp: Float = 12f): Modifier {
+    val w = maxOf(m.x(b.w), minDp.dp)
+    val h = maxOf(m.y(b.h), minDp.dp)
+    return this.offset(x = m.x(b.x) - (w - m.x(b.w)) / 2, y = m.y(b.y) - (h - m.y(b.h)) / 2)
+        .size(width = w, height = h)
+}
+
+/**
+ * Un valor tal como quedará en el PDF: la letra va en puntos de la página (mismas medidas que
+ * `PdfFiller.drawText`), así que ocupa lo mismo con cualquier ampliación, y encoge si no cabe a lo ancho.
+ */
+@Composable
+fun PrintedText(text: String, f: FormField, m: PageMapper) {
+    val isBox = f.type == FieldType.CHECKBOX || f.type == FieldType.RADIO
+    val wraps = f.type == FieldType.MULTILINE && f.box.h > 24f
+    val shown = if (wraps) text else text.replace("\n", " ")
+    val style = androidx.compose.ui.text.TextStyle(
+        color = Color(0xFF0D1B2A),
+        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+        ),
+    )
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    // Ancho del texto por cada punto de letra: no depende de la ampliación, se mide una sola vez.
+    val widthPerPt = remember(shown, density) {
+        val ref = with(density) { 20.dp.toSp() }
+        measurer.measure(shown, style.copy(fontSize = ref), softWrap = false, maxLines = 1).size.width / with(density) { 20.dp.toPx() }
+    }
+    val pt = if (wraps) minOf(10f, f.box.h / 2.4f) else {
+        val full = minOf(f.box.h * 0.72f, 11f)
+        val fits = if (widthPerPt > 0f) (f.box.w - 4f) / widthPerPt else full
+        minOf(full, fits).coerceAtLeast(5f)
+    }
+    val size = with(density) { m.x(pt).toSp() }
+    val align = when { wraps -> Alignment.TopStart; isBox -> Alignment.Center; else -> Alignment.CenterStart }
+    Box(Modifier.boxAt(m, f.box, minDp = 0f), contentAlignment = align) {
+        Text(
+            shown,
+            style = style.copy(fontSize = size, lineHeight = size * 1.15f),
+            maxLines = if (wraps) Int.MAX_VALUE else 1,
+            softWrap = wraps,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+            modifier = if (wraps) Modifier.padding(horizontal = m.x(2f)).wrapContentHeight(Alignment.Top, unbounded = true)
+            else Modifier.wrapContentSize(align, unbounded = true).padding(horizontal = if (isBox) 0.dp else m.x(2f)),
+        )
+    }
+}
 
 /**
  * Texto de un valor dentro de su caja. El estilo por defecto de Material trae un interlineado de
