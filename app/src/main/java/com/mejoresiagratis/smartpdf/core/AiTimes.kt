@@ -23,6 +23,8 @@ data class AiTime(
     /** La respuesta se cobró a la tarifa rápida. */
     val fast: Boolean = false,
     val tries: Int = 1,
+    /** De [ms], lo que se tardó en conectar y subir la petición. El resto es casi todo la IA. */
+    val sendMs: Long = 0,
 )
 
 object AiTimes {
@@ -44,7 +46,7 @@ object AiTimes {
         "extract_doc" to "Leer un documento tuyo",
     )
 
-    data class Line(val name: String, val version: String, val model: String, val fast: Boolean, val count: Int, val medianMs: Long, val maxMs: Long, val failed: Int)
+    data class Line(val name: String, val version: String, val model: String, val fast: Boolean, val count: Int, val medianMs: Long, val maxMs: Long, val failed: Int, val sendMs: Long = 0)
 
     /** Una línea por paso, versión, modelo y velocidad. La mediana aguanta mejor un caso raro que la media. */
     fun summary(all: List<AiTime>): List<Line> = all
@@ -53,14 +55,17 @@ object AiTimes {
         .map { (_, group) ->
             val first = group.first()
             val good = group.filter { it.ok }.map { it.ms }.sorted()
+            val sent = group.filter { it.ok }.map { it.sendMs }.sorted()
             Line(
                 NAMES.getValue(first.step), first.version, first.model, first.fast, good.size,
-                if (good.isEmpty()) 0 else (good[(good.size - 1) / 2] + good[good.size / 2]) / 2,
-                good.lastOrNull() ?: 0, group.size - good.size,
+                median(good), good.lastOrNull() ?: 0, group.size - good.size, median(sent),
             ) to NAMES.keys.indexOf(first.step)
         }
         .sortedWith(compareBy({ it.second }, { it.first.version }, { it.first.model }, { it.first.fast }))
         .map { it.first }
+
+    private fun median(sorted: List<Long>): Long =
+        if (sorted.isEmpty()) 0 else (sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2
 
     fun seconds(ms: Long): String = String.format(Locale("es", "ES"), "%.1f s", ms / 1000.0)
 
@@ -71,6 +76,7 @@ object AiTimes {
             append(seconds(l.medianMs))
             if (l.count > 1) append(" (${l.count} veces, la más lenta ${seconds(l.maxMs)})")
         }
+        if (l.sendMs > 0) append(" · subir ${seconds(l.sendMs)}")
         if (l.failed > 0) append(" · ${l.failed} con fallo")
         if (l.fast) append(" · rápida")
     }
@@ -79,7 +85,7 @@ object AiTimes {
     fun export(all: List<AiTime>): String = buildString {
         append("SmartPDF, tiempos de la IA\n")
         summary(all).forEach { append("- ${text(it)} [${listOf(it.version, it.model).filter(String::isNotEmpty).joinToString(", ")}]\n") }
-        append("\npaso;versión;modelo;ms;KB;tokens entrada;tokens salida;rápida;intentos;bien\n")
-        all.forEach { append("${it.step};${it.version};${it.model};${it.ms};${it.kb};${it.tokensIn};${it.tokensOut};${it.fast};${it.tries};${it.ok}\n") }
+        append("\npaso;versión;modelo;ms;ms subir;KB;tokens entrada;tokens salida;rápida;intentos;bien\n")
+        all.forEach { append("${it.step};${it.version};${it.model};${it.ms};${it.sendMs};${it.kb};${it.tokensIn};${it.tokensOut};${it.fast};${it.tries};${it.ok}\n") }
     }
 }

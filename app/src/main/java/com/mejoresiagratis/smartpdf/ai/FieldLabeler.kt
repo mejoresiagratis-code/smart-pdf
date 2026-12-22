@@ -51,18 +51,21 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
      */
     class PageRead(val page: Int, val fields: List<FormField>?, val spots: List<SignSpot>, val done: Int, val total: Int)
 
-    /** [failedPages]: páginas (desde 0) que la IA no pudo leer; sus campos quedan sin nombre. */
+    /** [failedPages]: páginas (desde 0) que la IA no pudo leer; sus campos quedan como estaban. */
     data class Result(val schema: FormSchema, val failedPages: Set<Int>)
 
+    /** [only]: páginas que hay que leer; null, todas. */
     suspend fun label(
         pdf: File,
         schema: FormSchema,
         pagesWithoutText: List<Int>,
         docContext: String,
+        only: Set<Int>? = null,
         onPage: suspend (PageRead) -> Unit,
     ): Result {
         val pages = (schema.fields.map { it.box.page } + pagesWithoutText).distinct().sorted()
-        if (pages.isEmpty()) return Result(schema.copy(labeled = true), emptySet())
+            .filter { only == null || it in only }
+        if (pages.isEmpty()) return Result(schema.copy(labeled = true, unread = emptySet()), emptySet())
         val sem = Semaphore(PARALLEL_PAGES)
         val done = AtomicInteger()
         val results: List<Pair<Int, PageResult?>> = PdfPageRenderer(pdf).use { renderer ->
@@ -92,7 +95,7 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
             throw ClaudeException("No se pudo etiquetar ninguna página")
         }
         // Con páginas fallidas no se da por etiquetado: al volver a abrir el PDF se reintenta.
-        return Result(schema.copy(fields = fields, labeled = failedPages.isEmpty(), aiSpots = spots), failedPages)
+        return Result(schema.copy(fields = fields, labeled = failedPages.isEmpty(), unread = failedPages, aiSpots = spots), failedPages)
     }
 
     private class PageResult(

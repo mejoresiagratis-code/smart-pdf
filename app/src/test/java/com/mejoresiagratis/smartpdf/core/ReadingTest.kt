@@ -66,4 +66,9 @@ class ReadingTest {
         assertEquals("Ver el PDF: 1,2 s", AiTimes.text(s[0]))
         assertEquals("Nombrar los campos de una página: 6,0 s (2 veces, la más lenta 8,0 s) · 1 con fallo", AiTimes.text(s[1]))
     }
+
+    @Test fun elResumenDiceCuantoSeTardaEnSubir() {
+        val all = listOf(AiTime("label_page", 4000, sendMs = 1500), AiTime("label_page", 90, sendMs = 80, ok = false))
+        assertEquals("Nombrar los campos de una página: 4,0 s · subir 1,5 s · 1 con fallo", AiTimes.text(AiTimes.summary(all).single()))
+    }
 }

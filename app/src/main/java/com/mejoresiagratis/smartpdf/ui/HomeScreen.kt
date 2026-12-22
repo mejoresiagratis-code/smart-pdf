@@ -39,6 +39,7 @@ import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.counted
 import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
+import com.mejoresiagratis.smartpdf.ui.theme.Ink
 import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -202,7 +203,8 @@ fun AiConsentDialog(vm: MainViewModel, onAnswer: (Boolean) -> Unit) {
 
 @Composable
 private fun Hero(busy: String?, withAi: Boolean, onOpen: () -> Unit) {
-    val ink = MaterialTheme.colorScheme.primary
+    // La tinta oscura también en modo oscuro: encima va texto blanco, que sobre la clara no se lee.
+    val ink = Ink
     Box(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(ink),
     ) {

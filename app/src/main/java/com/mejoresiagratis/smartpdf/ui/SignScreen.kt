@@ -41,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -80,6 +81,7 @@ import com.mejoresiagratis.smartpdf.sign.SignatureCropDialog
 import com.mejoresiagratis.smartpdf.sign.SignatureData
 import com.mejoresiagratis.smartpdf.sign.SignatureEraserDialog
 import com.mejoresiagratis.smartpdf.sign.SignatureProcessor
+import com.mejoresiagratis.smartpdf.sign.TypedSignature
 import com.mejoresiagratis.smartpdf.ui.theme.AiAmber
 import com.mejoresiagratis.smartpdf.ui.theme.Review
 import com.mejoresiagratis.smartpdf.ui.theme.SealInk
@@ -87,6 +89,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import java.io.File
 
@@ -104,6 +108,7 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
     var mode by remember { mutableStateOf(SpotKind.SIGNATURE) }
     var selected by remember { mutableStateOf<String?>(null) }
     var capture by remember { mutableStateOf<Boolean?>(null) } // null = cerrado; true = iniciales
+    var everyPage by remember { mutableStateOf(false) } // al crear las iniciales, ponerlas en todas las páginas
     var retouch by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
 
@@ -188,8 +193,18 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
                     FilterChip(showSpots, { showSpots = !showSpots }, { Text("Detectar huecos de firma (${s.spots.count { !it.other }})") })
                 }
             }
+            if (mode == SpotKind.INITIALS && s.schema.pageSizes.size > 1) {
+                TonalButton(
+                    "Poner en todas las páginas",
+                    onClick = {
+                        val ini = state.initials
+                        if (ini == null) { everyPage = true; capture = true } else vm.initialsOnEveryPage(ini)
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
             Text(
-                "Mantén pulsado en la página donde quieras ponerla",
+                if (mode == SpotKind.INITIALS) "O mantén pulsado en la página donde quieras ponerlas" else "Mantén pulsado en la página donde quieras ponerla",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -266,8 +281,12 @@ fun SignScreen(vm: MainViewModel, state: UiState) {
     capture?.let { initials ->
         SignatureCaptureDialog(
             initials = initials,
-            onDone = { data -> vm.saveSignature(data, initials); capture = null },
-            onCancel = { capture = null },
+            onDone = { data ->
+                vm.saveSignature(data, initials)
+                if (initials && everyPage) vm.initialsOnEveryPage(data)
+                everyPage = false; capture = null
+            },
+            onCancel = { everyPage = false; capture = null },
         )
     }
     if (retouch && state.signature != null) {
@@ -299,7 +318,7 @@ private fun decode(d: SignatureData): ImageBitmap? =
     BitmapFactory.decodeByteArray(d.pngBytes, 0, d.pngBytes.size)?.asImageBitmap()
 
 /** Tamaño inicial en puntos: firma ~ 150 pt de ancho respetando su proporción. */
-private fun defaultSize(kind: SpotKind, sig: SignatureData?): Pair<Float, Float> = when (kind) {
+internal fun defaultSize(kind: SpotKind, sig: SignatureData?): Pair<Float, Float> = when (kind) {
     SpotKind.DATE -> 80f to 16f
     SpotKind.INITIALS -> 60f to (60f * (sig?.aspectRatio ?: 0.5f)).coerceIn(18f, 50f)
     SpotKind.SIGNATURE -> 150f to (150f * (sig?.aspectRatio ?: 0.4f)).coerceIn(30f, 90f)
@@ -373,7 +392,7 @@ private fun PlacedItem(
     }
 }
 
-/** Crear la firma (o las iniciales): dibujarla o sacarla de una foto. */
+/** Crear la firma (o las iniciales): dibujarla, escribirla o sacarla de una foto. */
 @Composable
 private fun SignatureCaptureDialog(initials: Boolean, onDone: (SignatureData) -> Unit, onCancel: () -> Unit) {
     val ctx = LocalContext.current
@@ -414,7 +433,8 @@ private fun SignatureCaptureDialog(initials: Boolean, onDone: (SignatureData) ->
             Column {
                 TabRow(selectedTabIndex = tab) {
                     Tab(tab == 0, { tab = 0 }, text = { Text("Dibujar") })
-                    Tab(tab == 1, { tab = 1 }, text = { Text("Foto") })
+                    Tab(tab == 1, { tab = 1 }, text = { Text("Escribir") })
+                    Tab(tab == 2, { tab = 2 }, text = { Text("Foto") })
                 }
                 Spacer(Modifier.height(8.dp))
                 if (tab == 0) {
@@ -431,6 +451,11 @@ private fun SignatureCaptureDialog(initials: Boolean, onDone: (SignatureData) ->
                             Button(onClick = done) { Text("Usar") }
                         }
                     }
+                } else if (tab == 1) {
+                    TypedSignatureForm(initials) { text, style ->
+                        val ink = TypedSignature.render(ctx, text, style, INK)
+                        if (ink != null) onDone(processor.toSignatureData(ink)) else error = "No se pudo crear con ese texto"
+                    }
                 } else {
                     Text("Firma en un papel blanco, hazle una foto y recórtala.", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(8.dp))
@@ -442,6 +467,45 @@ private fun SignatureCaptureDialog(initials: Boolean, onDone: (SignatureData) ->
         confirmButton = {},
         dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
     )
+}
+
+/** Escribir el nombre (o las iniciales) y elegir la letra tocando una de las muestras. */
+@Composable
+private fun TypedSignatureForm(initials: Boolean, onUse: (String, TypedSignature.Style) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    var style by remember { mutableStateOf(TypedSignature.Style.NOTE) }
+    val sample = text.trim().ifEmpty { if (initials) "A. B." else "Tu nombre" }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it.take(TypedSignature.MAX_CHARS) },
+            label = { Text(if (initials) "Tus iniciales" else "Tu nombre") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        TypedSignature.Style.entries.forEach { st ->
+            val on = st == style
+            Box(
+                Modifier.fillMaxWidth().height(64.dp)
+                    .background(Color.White, MaterialTheme.shapes.small)
+                    .border(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
+                    .clickable { style = st }
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    sample, fontFamily = FontFamily(Font(st.font)), fontSize = 30.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = Color(INK).copy(alpha = if (text.isBlank()) 0.4f else 1f),
+                )
+            }
+        }
+        Text(
+            "Algunos trámites piden la firma de tu puño y letra: en esos, dibújala o usa una foto.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Button(onClick = { onUse(text, style) }, enabled = text.isNotBlank(), modifier = Modifier.align(Alignment.End)) { Text("Usar") }
+    }
 }
 
 private fun loadScaled(ctx: android.content.Context, uri: Uri, maxSide: Int): Bitmap? {
