@@ -23,6 +23,17 @@ android {
         buildConfigField("String", "PROXY_BASE_URL", "\"https://datingtrck.com/pdf/\"")
     }
 
+    // Las versiones de prueba van siempre con la misma firma: así una se instala encima de la otra
+    // sin perder los datos. Es pública a propósito; la de Google Play será otra y nunca irá aquí.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("firma/pruebas.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug { isMinifyEnabled = false }
         release {
