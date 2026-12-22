@@ -226,7 +226,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     target to n
                 }
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
-                val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(analysis.schema.pdfHash) }?.takeIf { it.labeled }
+                val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(analysis.schema.pdfHash) }?.takeIf { it.labeled || it.unread.isNotEmpty() }
                 val useAi = settings.aiOn
                 val schema = Fichas.apply(recheck(cached ?: analysis.schema, analysis.text), analysis.printed)
                 val session = Session(
@@ -244,13 +244,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Un PDF que se rellenó sin IA no se manda ahora por su cuenta: el lienzo ofrece hacerlo.
                 val withAi = useAi && cached?.withoutAi != true
                 // El PDF ya se ve. La IA sigue leyendo y lo que averigua va saliendo encima.
-                if (withAi) readWithAi(session, analysis, needsLabels = cached == null, needsProfile = cached?.profile == null, start = start)
+                if (withAi) readWithAi(session, analysis, needsLabels = cached?.labeled != true, needsProfile = cached?.profile == null, start = start)
                 when {
                     !useAi && analysis.pagesWithoutText.isNotEmpty() -> say(scannedText(analysis.pagesWithoutText))
                     !useAi && analysis.words.isNotEmpty() && !TextRepair.legible(analysis.text) ->
                         say("El texto de este PDF no se puede leer, así que los campos salen sin nombre. Tócalos para rellenarlos, o usa la IA, que lo lee como imagen.")
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
-                    schema.visible.isEmpty() && !(withAi && cached == null) -> say(NO_FIELDS)
+                    schema.visible.isEmpty() && !(withAi && cached?.labeled != true) -> say(NO_FIELDS)
                     !useAi && schema.guide == null -> say("No conozco este formulario, así que no sé qué casillas te tocan: rellena las que necesites.")
                 }
             } catch (e: Exception) {
@@ -326,7 +326,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun readNames(id: String, file: File, sent: FormSchema, analysis: Analysis, context: String): Set<Int>? {
         val here = { _state.value.session?.id == id }
         val result = runCatching {
-            c.labeler.label(file, sent, analysis.pagesWithoutText, context) { p ->
+            c.labeler.label(file, sent, analysis.pagesWithoutText, context, sent.unread.ifEmpty { null }) { p ->
                 reading(id, "$aiName está leyendo los campos… página ${p.done} de ${p.total}")
                 val read = p.fields ?: return@label
                 change(id) { cur ->
@@ -346,9 +346,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val failed = result.failedPages
         aiWorked(failed.isEmpty())
-        change(id) { it.copy(schema = it.schema.copy(labeled = failed.isEmpty())) }
+        change(id) { it.copy(schema = it.schema.copy(labeled = failed.isEmpty(), unread = failed)) }
         // Se guarda ya: si se cierra la app durante lo que queda, esto no hay que volver a pedirlo.
-        if (failed.isEmpty()) sessionOf(id)?.schema?.let { withContext(Dispatchers.IO) { runCatching { c.storage.saveSchema(it) } } }
+        sessionOf(id)?.schema?.let { withContext(Dispatchers.IO) { runCatching { c.storage.saveSchema(it) } } }
         if (here()) {
             if (failed.isNotEmpty()) say(failedPagesText(failed))
             else if (sessionOf(id)?.schema?.visible?.isEmpty() == true) say(NO_FIELDS)
@@ -404,9 +404,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val file = File(s.pdfPath)
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
                 val context = contextOf(analysis)
+                // Si la otra vez solo fallaron algunas páginas, se piden esas y las demás se quedan como están.
+                val only = s.schema.unread.takeIf { !s.schema.labeled && it.isNotEmpty() }
                 val (result, profile) = coroutineScope {
                     val prof = async { s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull() }
-                    c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
+                    c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context, only) { p ->
                         reading(s.id, "$aiName está leyendo los campos… página ${p.done} de ${p.total}")
                     } to prof.await()
                 }
@@ -415,14 +417,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (failed.isNotEmpty()) say(failedPagesText(failed))
                 val before = sessionOf(s.id)?.schema?.guide
                 change(s.id) { cur ->
-                    // Las páginas que fallan esta vez conservan lo que ya se sabía de ellas.
-                    val kept = cur.schema.fields.filter { it.source != FieldSource.USER && it.box.page in failed }
+                    // Las páginas que fallan esta vez, o que no se han pedido, conservan lo que ya se sabía de ellas.
+                    val keep = { page: Int -> page in failed || (only != null && page !in only) }
+                    val kept = cur.schema.fields.filter { it.source != FieldSource.USER && keep(it.box.page) }
                     val keepUser = cur.schema.fields.filter { it.source == FieldSource.USER }
                     val mine = keepUser.map { it.id }.toSet()
                     val schema = Fichas.apply(
                         result.schema.copy(
-                            fields = result.schema.fields.filter { it.box.page !in failed && it.id !in mine } + kept + keepUser,
-                            aiSpots = result.schema.aiSpots + cur.schema.aiSpots.filter { it.box.page in failed },
+                            fields = result.schema.fields.filter { !keep(it.box.page) && it.id !in mine } + kept + keepUser,
+                            aiSpots = result.schema.aiSpots + cur.schema.aiSpots.filter { keep(it.box.page) },
                             profile = profile,
                         ),
                         analysis.printed,
@@ -610,7 +613,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun rememberSchema() {
         val schema = _state.value.session?.schema ?: return
-        viewModelScope.launch(Dispatchers.IO) { runCatching { c.storage.saveSchema(schema.copy(labeled = true, withoutAi = schema.withoutAi || !schema.labeled)) } }
+        viewModelScope.launch(Dispatchers.IO) { runCatching { c.storage.saveSchema(schema.copy(labeled = schema.unread.isEmpty(), withoutAi = schema.withoutAi || !schema.labeled)) } }
     }
 
     // ------------------------------------------------------------------------------------

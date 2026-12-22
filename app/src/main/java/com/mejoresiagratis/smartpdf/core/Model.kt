@@ -112,6 +112,8 @@ data class FormSchema(
     val isAcroForm: Boolean,
     /** Ya ha pasado por el etiquetado con IA. */
     val labeled: Boolean = false,
+    /** Páginas (desde 0) que la IA no pudo leer cuando sí leyó las demás: solo hay que volver a pedir estas. */
+    val unread: Set<Int> = emptySet(),
     /** Se guardó con cambios de la persona sin que la IA lo haya leído: puede pedirse más tarde. */
     val withoutAi: Boolean = false,
     /** Qué es el documento y qué documentación pide. null = aún no se ha analizado. */

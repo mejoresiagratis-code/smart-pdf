@@ -18,6 +18,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,6 +42,15 @@ internal class CallMeter(var model: String = "") {
     var tokensIn = 0
     var tokensOut = 0
     var fast = false
+    /** Conectar y subir, sumando los reintentos. */
+    var sendMs = 0L
+}
+
+/** Mira cuándo termina de salir la petición, para saber si se espera por la conexión o por la IA. */
+private class UploadClock(private val meter: CallMeter) : EventListener() {
+    private var start = 0L
+    override fun callStart(call: Call) { start = System.nanoTime() }
+    override fun requestBodyEnd(call: Call, byteCount: Long) { meter.sendMs += (System.nanoTime() - start) / 1_000_000 }
 }
 
 internal class Reply(val code: Int, val body: String)
@@ -47,11 +58,12 @@ internal class Reply(val code: Int, val body: String)
 /** Envía la petición y la repite solo si el servicio la rechazó sin atenderla ([Retry]). */
 internal suspend fun OkHttpClient.send(req: Request, meter: CallMeter, retry: Boolean = true): Reply {
     meter.bytes = req.body?.contentLength() ?: 0L
+    val client = newBuilder().eventListener(UploadClock(meter)).build()
     var tried = 0
     while (true) {
         tried++
         meter.tries++
-        val (reply, after) = newCall(req).execute().use { Reply(it.code, it.body?.string().orEmpty()) to it.header("retry-after") }
+        val (reply, after) = client.newCall(req).execute().use { Reply(it.code, it.body?.string().orEmpty()) to it.header("retry-after") }
         if (!retry) return reply
         val wait = Retry.waitMs(reply.code, after, reply.body, tried) ?: return reply
         delay(wait)
@@ -116,7 +128,7 @@ class ClaudeProxy(private val settings: Settings, private val onTime: (AiTime) -
             onTime(AiTime(
                 step = step, ms = (System.nanoTime() - start) / 1_000_000, model = meter.model, ok = ok,
                 kb = (meter.bytes / 1024).toInt(), tokensIn = meter.tokensIn, tokensOut = meter.tokensOut,
-                fast = meter.fast, tries = meter.tries,
+                fast = meter.fast, tries = meter.tries, sendMs = meter.sendMs,
             ))
         }
     }
