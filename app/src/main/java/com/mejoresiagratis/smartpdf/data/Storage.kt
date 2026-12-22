@@ -4,8 +4,11 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.mejoresiagratis.smartpdf.BuildConfig
+import com.mejoresiagratis.smartpdf.core.AiTime
+import com.mejoresiagratis.smartpdf.core.AiTimes
 import com.mejoresiagratis.smartpdf.core.FormSchema
 import com.mejoresiagratis.smartpdf.core.Session
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -24,10 +27,12 @@ enum class AiProvider(
     val acceptsPdf: Boolean,
     /** Página oficial donde se crea la clave, según la documentación de cada empresa. */
     val keyUrl: String,
+    /** Cuánto más cuesta la respuesta rápida, según sus páginas de precios (22-12-2026). */
+    val fastPrice: String,
 ) {
-    CLAUDE("claude", "Claude", "Anthropic", "api_key_enc", "sk-ant-…", "claude-opus-5-5", true, "https://platform.claude.com/keys/api-keys"),
-    OPENAI("openai", "ChatGPT", "OpenAI", "openai_key_enc", "sk-…", "gpt-5.5", true, "https://platform.openai.com/api-keys"),
-    GROK("xai", "Grok", "xAI", "xai_key_enc", "xai-…", "grok-4.7", false, "https://console.x.ai/team/default/api-keys");
+    CLAUDE("claude", "Claude", "Anthropic", "api_key_enc", "sk-ant-…", "claude-opus-5-5", true, "https://platform.claude.com/keys/api-keys", "el doble"),
+    OPENAI("openai", "ChatGPT", "OpenAI", "openai_key_enc", "sk-…", "gpt-5.5", true, "https://platform.openai.com/api-keys", "unas 2,5 veces con GPT-5.5"),
+    GROK("xai", "Grok", "xAI", "xai_key_enc", "xai-…", "grok-4.7", false, "https://console.x.ai/team/default/api-keys", "el doble");
 
     companion object {
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: CLAUDE
@@ -95,6 +100,14 @@ class Settings(context: Context) {
         set(v) = p.edit().putString("consent_for", if (v) provider.id else "").apply()
 
     /**
+     * Pedir la tarifa rápida: el mismo modelo contesta antes, pero cobra más. Apagada por defecto. Se
+     * acepta para una IA concreta: al cambiar a otra vuelve a estar apagada, porque el precio es otro.
+     */
+    var fast: Boolean
+        get() = p.getString("fast_for", null) == provider.id
+        set(v) = p.edit().putString("fast_for", if (v) provider.id else "").apply()
+
+    /**
      * Clave de la API de Anthropic para el modo directo (sin servidor). Se guarda cifrada con el
      * Keystore. Vacía = se usa el proxy.
      */
@@ -148,7 +161,7 @@ class Storage(private val context: Context) {
     }
 
     fun load(id: String): Session? = runCatching {
-        json.decodeFromString(Session.serializer(), File(sessionDir(id), "session.json").readText())
+        json.decodeFromString(Session.serializer(), File(File(root, id), "session.json").readText())
     }.getOrNull()
 
     /** Trámites guardados, del más reciente al más antiguo. */
@@ -187,6 +200,22 @@ class Storage(private val context: Context) {
             if (i >= 0 && c.moveToFirst()) c.getString(i) else null
         }
     }.getOrNull()
+
+    // --- Cuánto tarda la IA. Solo en el móvil y sin nada de los documentos ([AiTime]). ---
+
+    private val timesFile get() = File(context.filesDir, "tiempos.json")
+
+    fun times(): List<AiTime> = synchronized(this) {
+        runCatching { json.decodeFromString(ListSerializer(AiTime.serializer()), timesFile.readText()) }.getOrDefault(emptyList())
+    }
+
+    fun addTime(t: AiTime) = synchronized(this) {
+        val stamped = t.copy(at = System.currentTimeMillis(), version = BuildConfig.VERSION_NAME)
+        runCatching { timesFile.writeText(json.encodeToString(ListSerializer(AiTime.serializer()), (times() + stamped).takeLast(AiTimes.MAX))) }
+        Unit
+    }
+
+    fun clearTimes() = synchronized(this) { timesFile.delete(); Unit }
 
     // --- Esquemas ya etiquetados, por huella del PDF: subir el mismo formulario otra vez no
     //     vuelve a gastar en etiquetado y conserva lo que la persona corrigió. ---

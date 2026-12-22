@@ -40,55 +40,66 @@ internal class ResponsesClient(private val http: OkHttpClient) {
         system: String,
         content: List<Block>,
         schema: JsonObject,
+        fast: Boolean,
+        meter: CallMeter,
     ): JsonObject = withContext(Dispatchers.IO) {
         val name = provider.label
         if (key.isBlank()) throw ClaudeException("Falta la clave de $name. Pégala en Ajustes.")
-        val body = buildJsonObject {
-            put("model", model)
-            put("instructions", system)
-            put("max_output_tokens", 16000)
-            put("store", false)
-            put("input", buildJsonArray {
-                add(buildJsonObject {
-                    put("role", "user")
-                    put("content", buildJsonArray {
-                        for (b in content) add(when (b) {
-                            is Block.Text -> buildJsonObject { put("type", "input_text"); put("text", b.text) }
-                            is Block.Image -> buildJsonObject {
-                                put("type", "input_image")
-                                put("image_url", "data:${b.mediaType};base64,${b.b64}")
-                                put("detail", "high")
-                            }
-                            is Block.Pdf -> buildJsonObject {
-                                put("type", "input_file")
-                                put("filename", "documento.pdf")
-                                put("file_data", "data:application/pdf;base64,${b.b64}")
-                            }
+        fun request(quick: Boolean): Request {
+            val body = buildJsonObject {
+                put("model", model)
+                // La misma tarifa con distinto nombre en cada empresa.
+                if (quick) put("service_tier", if (provider == AiProvider.OPENAI) "fast" else "priority")
+                put("instructions", system)
+                put("max_output_tokens", 16000)
+                put("store", false)
+                put("input", buildJsonArray {
+                    add(buildJsonObject {
+                        put("role", "user")
+                        put("content", buildJsonArray {
+                            for (b in content) add(when (b) {
+                                is Block.Text -> buildJsonObject { put("type", "input_text"); put("text", b.text) }
+                                is Block.Image -> buildJsonObject {
+                                    put("type", "input_image")
+                                    put("image_url", "data:${b.mediaType};base64,${b.b64}")
+                                    put("detail", "high")
+                                }
+                                is Block.Pdf -> buildJsonObject {
+                                    put("type", "input_file")
+                                    put("filename", "documento.pdf")
+                                    put("file_data", "data:application/pdf;base64,${b.b64}")
+                                }
+                            })
                         })
                     })
                 })
-            })
-            put("text", buildJsonObject {
-                put("format", buildJsonObject {
-                    put("type", "json_schema")
-                    put("name", task)
-                    put("strict", true)
-                    put("schema", schema)
+                put("text", buildJsonObject {
+                    put("format", buildJsonObject {
+                        put("type", "json_schema")
+                        put("name", task)
+                        put("strict", true)
+                        put("schema", schema)
+                    })
                 })
-            })
+            }
+            return Request.Builder()
+                .url(endpoint(provider))
+                .header("Authorization", "Bearer $key")
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build()
         }
-        val req = Request.Builder()
-            .url(endpoint(provider))
-            .header("Authorization", "Bearer $key")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-        val (code, raw) = try {
-            http.newCall(req).execute().use { it.code to it.body?.string().orEmpty() }
+        val reply = try {
+            val first = http.send(request(fast), meter)
+            // No todos los modelos tienen tarifa rápida: si no la hay, a velocidad normal.
+            if (fast && first.code == 400 && "service_tier" in first.body) http.send(request(false), meter) else first
         } catch (e: Exception) {
             throw ClaudeException("Sin conexión con $name: ${e.message ?: e.javaClass.simpleName}")
         }
-        val resp = runCatching { json.parseToJsonElement(raw).jsonObject }
+        val code = reply.code
+        val resp = runCatching { json.parseToJsonElement(reply.body).jsonObject }
             .getOrElse { throw ClaudeException("Respuesta no válida de $name ($code)") }
+        meter.readUsage(resp["usage"])
+        meter.fast = resp.s("service_tier") in setOf("fast", "priority")
         if (code != 200) {
             val err = resp["error"]
             val msg = (err as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull

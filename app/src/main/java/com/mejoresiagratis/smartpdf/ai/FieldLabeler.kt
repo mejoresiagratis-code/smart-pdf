@@ -18,14 +18,17 @@ import com.mejoresiagratis.smartpdf.core.SpotKind
 import com.mejoresiagratis.smartpdf.core.SpotSource
 import com.mejoresiagratis.smartpdf.pdf.PdfAnalyzer
 import com.mejoresiagratis.smartpdf.pdf.PdfPageRenderer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 
 /**
@@ -42,7 +45,11 @@ import kotlin.math.ceil
  */
 class FieldLabeler(private val proxy: ClaudeProxy) {
 
-    data class Progress(val done: Int, val total: Int)
+    /**
+     * Una página ya leída ([page], desde 0): sus campos con nombre, los que faltaban y sus huecos de firma.
+     * Si falló, [fields] es null.
+     */
+    class PageRead(val page: Int, val fields: List<FormField>?, val spots: List<SignSpot>, val done: Int, val total: Int)
 
     /** [failedPages]: páginas (desde 0) que la IA no pudo leer; sus campos quedan sin nombre. */
     data class Result(val schema: FormSchema, val failedPages: Set<Int>)
@@ -52,21 +59,22 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
         schema: FormSchema,
         pagesWithoutText: List<Int>,
         docContext: String,
-        onProgress: (Progress) -> Unit,
+        onPage: suspend (PageRead) -> Unit,
     ): Result {
         val pages = (schema.fields.map { it.box.page } + pagesWithoutText).distinct().sorted()
         if (pages.isEmpty()) return Result(schema.copy(labeled = true), emptySet())
-        val sem = Semaphore(4)
-        var done = 0
+        val sem = Semaphore(PARALLEL_PAGES)
+        val done = AtomicInteger()
         val results: List<Pair<Int, PageResult?>> = PdfPageRenderer(pdf).use { renderer ->
             coroutineScope {
                 pages.map { p ->
                     async {
-                        sem.withPermit {
-                            val r = runCatching { labelPage(renderer, p, schema, p in pagesWithoutText, docContext) }.getOrNull()
-                            synchronized(this@FieldLabeler) { done++; onProgress(Progress(done, pages.size)) }
-                            p to r
+                        val r = sem.withPermit {
+                            runCatching { labelPage(renderer, p, schema, p in pagesWithoutText, docContext) }.getOrNull()
                         }
+                        val fields = r?.let { schema.fields.filter { f -> f.box.page == p }.map { f -> r.updates[f.id]?.invoke(f) ?: f } + r.added }
+                        onPage(PageRead(p, fields, r?.spots.orEmpty(), done.incrementAndGet(), pages.size))
+                        p to r
                     }
                 }.awaitAll()
             }
@@ -103,13 +111,18 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
         val size = schema.pageSizes[page]
         val (wPx, hPx) = visionSize(size.w, size.h)
         val scale = wPx / size.w
-        // PdfRenderer no admite dos páginas abiertas a la vez: se renderiza en exclusiva y se copia
-        // antes de soltar el cerrojo (la caché del renderer puede reciclar el bitmap).
-        val img = synchronized(renderer) { renderer.render(page, wPx).copy(Bitmap.Config.ARGB_8888, true) }
         val onPage = schema.fields.filter { it.box.page == page && !it.hidden }
-        drawMarks(img, onPage, scale)
-        val jpg = ByteArrayOutputStream().also { img.compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
-        img.recycle()
+        // Fuera del hilo de la pantalla, y de una en una: PdfRenderer no admite dos páginas abiertas a la
+        // vez y así solo hay una imagen grande en memoria aunque se pidan muchas páginas a la IA.
+        val jpg = withContext(Dispatchers.Default) {
+            synchronized(renderer) {
+                val img = renderer.render(page, wPx).copy(Bitmap.Config.ARGB_8888, true)
+                drawMarks(img, onPage, scale)
+                val out = ByteArrayOutputStream().also { img.compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
+                img.recycle()
+                out
+            }
+        }
 
         val list = onPage.mapIndexed { i, f ->
             buildString {
@@ -229,6 +242,9 @@ class FieldLabeler(private val proxy: ClaudeProxy) {
     private fun confidence(s: String) = when (s) { "alta" -> 0.9f; "media" -> 0.7f; else -> 0.45f }
 
     companion object {
+        /** Páginas que se piden a la vez. Es la misma cantidad de llamadas, solo que esperan menos turno. */
+        private const val PARALLEL_PAGES = 8
+
         /**
          * Tamaño de imagen que Claude no reescala (modelos 4.7+: lado ≤ 2576 px y ≤ 4784
          * «tokens visuales» de 28×28 px). Así las coordenadas que devuelve son las nuestras.

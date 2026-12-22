@@ -180,6 +180,8 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
     var fixingDoc by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
     val withAi = state.ai == AiStatus.ON || state.ai == AiStatus.FAILING
+    /** Lo que se está haciendo con este PDF; no impide usarlo. */
+    val working = state.busy ?: state.reading[s.id]
 
     val pickDocs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         vm.addDocs(uris, docKind, docNeed)
@@ -315,9 +317,9 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
-                if (state.busy != null) {
+                if (working != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(state.busy, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    Text(working, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 }
                 val reading = s.docs.count { it.status == DocStatus.READING || it.status == DocStatus.QUEUED }
                 if (reading > 0) {
@@ -327,7 +329,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     )
                 }
                 // Se abrió sin IA (o falló) y ahora está activada: se ofrece leerlo, sin hacerlo por su cuenta.
-                if (withAi && state.busy == null && fields.isNotEmpty() && (!s.schema.labeled || s.schema.withoutAi)) {
+                if (withAi && working == null && fields.isNotEmpty() && (!s.schema.labeled || s.schema.withoutAi)) {
                     TonalButton(
                         "Leer este PDF con ${vm.aiName}", icon = Icons.Default.AutoAwesome, onClick = { vm.relabel() },
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
@@ -342,7 +344,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         onOpen = { showGuide = true },
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
-                } else if (guide == null && withAi && state.busy == null && fields.isNotEmpty() && s.schema.labeled && !s.schema.withoutAi) {
+                } else if (guide == null && withAi && working == null && fields.isNotEmpty() && s.schema.labeled && !s.schema.withoutAi) {
                     TonalButton(
                         "Ver qué casillas me hacen falta", icon = Icons.Default.AutoAwesome, beta = true, onClick = { vm.findGuide() },
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
@@ -360,7 +362,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
                 }
-                if (fields.isEmpty() && state.busy == null) {
+                if (fields.isEmpty() && working == null) {
                     Card(
                         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
                         shape = MaterialTheme.shapes.medium,
@@ -527,6 +529,16 @@ private fun ColumnScope.FieldSheet(
     var owner by remember(field.id) { mutableStateOf(field.owner) }
     var format by remember(field.id) { mutableStateOf(field.format) }
     var type by remember(field.id) { mutableStateOf(field.type) }
+    // La IA puede poner nombre al campo con su ficha abierta: se enseña, salvo que ya se esté corrigiendo a mano.
+    var shown by remember(field.id) { mutableStateOf(field) }
+    LaunchedEffect(field) {
+        val untouched = label == shown.label && meaning == shown.meaning && owner == shown.owner && format == shown.format && type == shown.type
+        if (untouched) {
+            label = field.label; meaning = field.meaning; owner = field.owner; format = field.format; type = field.type
+            if (shown.label.isBlank() && field.label.isNotBlank() && field.source != FieldSource.USER) editMeaning = false
+        }
+        shown = field
+    }
     var text by remember(field.id, value.value) { mutableStateOf(value.value) }
     val isText = !Merger.isChoice(field)
     val dirty = isText && text != value.value

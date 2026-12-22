@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mejoresiagratis.smartpdf.core.AiErrors
+import com.mejoresiagratis.smartpdf.core.AiTime
+import com.mejoresiagratis.smartpdf.core.AiTimes
 import com.mejoresiagratis.smartpdf.core.DocStatus
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
@@ -75,13 +77,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.painterResource
 import com.mejoresiagratis.smartpdf.R
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +95,8 @@ import androidx.core.content.FileProvider
 import com.mejoresiagratis.smartpdf.data.AiMode
 import com.mejoresiagratis.smartpdf.data.AiProvider
 import com.mejoresiagratis.smartpdf.data.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
@@ -129,7 +136,7 @@ fun HomeScreen(vm: MainViewModel, state: UiState) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "ai") { AiStatusChip(state.ai, vm.aiName, onClick = { showSettings = true }) }
-            item(key = "hero") { Hero(busy = state.busy, withAi = state.ai != AiStatus.OFF, onOpen = open) }
+            item(key = "hero") { Hero(busy = state.busy ?: state.reading.values.firstOrNull(), withAi = state.ai != AiStatus.OFF, onOpen = open) }
             if (state.sessions.isEmpty()) {
                 item(key = "empty") {
                     Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -293,9 +300,15 @@ fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
     var token by remember { mutableStateOf(st.appToken) }
     var audit by remember { mutableStateOf(st.auditPage) }
     var ping by remember { mutableStateOf<String?>(null) }
+    // Si se cambia de IA vuelve a apagarse: la tarifa rápida se acepta para una en concreto.
+    var fast by remember(provider) { mutableStateOf(provider == st.provider && st.fast) }
+    var times by remember { mutableStateOf<List<AiTime>>(emptyList()) }
+    LaunchedEffect(Unit) { times = withContext(Dispatchers.IO) { vm.times() } }
+    val clipboard = LocalClipboardManager.current
     fun save() {
         st.proxyUrl = url; st.appToken = token; st.auditPage = audit
         st.provider = provider
+        st.fast = fast
         if (key.isNotBlank()) st.setKey(provider, key)
         if (provider != AiProvider.CLAUDE) st.setModel(provider, model)
         st.aiMode = if (useAi) AiMode.AI else AiMode.MANUAL
@@ -353,6 +366,28 @@ fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                             shape = MaterialTheme.shapes.medium,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                    }
+                }
+                if (useAi && (provider != AiProvider.CLAUDE || hasKey || key.isNotBlank())) SettingsSection("Respuesta rápida", null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "El mismo modelo contesta antes, pero ${provider.company} cobra más: ${provider.fastPrice}. Apagada, pagas lo normal.",
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Switch(fast, { fast = it })
+                    }
+                }
+                if (times.isNotEmpty()) SettingsSection("Cuánto tarda la IA", "Se apunta solo en este móvil: el paso, el modelo y el tiempo. Nada de tus documentos. Los tres primeros cuentan desde que eliges el PDF.") {
+                    AiTimes.summary(times).forEach { line ->
+                        Column {
+                            Text(AiTimes.text(line), style = MaterialTheme.typography.bodyMedium)
+                            Text("${line.version} · ${line.model}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Row {
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(AiTimes.export(times))); ping = "Tiempos copiados" }) { Text("Copiar") }
+                        TextButton(onClick = { vm.clearTimes(); times = emptyList() }) { Text("Borrar") }
                     }
                 }
                 if (useAi && provider == AiProvider.CLAUDE) SettingsSection("Servidor propio (opcional)", "Solo con Claude y si no hay clave guardada.") {

@@ -6,8 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mejoresiagratis.smartpdf.SmartPdfApp
-import com.mejoresiagratis.smartpdf.ai.FieldLabeler
 import com.mejoresiagratis.smartpdf.core.AiErrors
+import com.mejoresiagratis.smartpdf.core.AiTime
+import com.mejoresiagratis.smartpdf.core.AiTimes
 import com.mejoresiagratis.smartpdf.core.Answer
 import com.mejoresiagratis.smartpdf.core.Box
 import com.mejoresiagratis.smartpdf.core.Candidate
@@ -27,6 +28,7 @@ import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
 import com.mejoresiagratis.smartpdf.core.Progress
+import com.mejoresiagratis.smartpdf.core.Reading
 import com.mejoresiagratis.smartpdf.core.Relevance
 import com.mejoresiagratis.smartpdf.core.Session
 import com.mejoresiagratis.smartpdf.core.SignSpot
@@ -37,7 +39,10 @@ import com.mejoresiagratis.smartpdf.core.counted
 import com.mejoresiagratis.smartpdf.core.TextRepair
 import com.mejoresiagratis.smartpdf.core.SignSpots
 import com.mejoresiagratis.smartpdf.data.AiMode
+import com.mejoresiagratis.smartpdf.pdf.Analysis
 import com.mejoresiagratis.smartpdf.sign.SignatureData
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -63,8 +68,10 @@ data class UiState(
     val screen: Screen = Screen.HOME,
     val sessions: List<Session> = emptyList(),
     val session: Session? = null,
-    /** Texto de progreso mientras se analiza o etiqueta el PDF. */
+    /** Texto de progreso mientras se abre un PDF o se genera el final. */
     val busy: String? = null,
+    /** Lo que la IA está leyendo de cada trámite, por su id. No impide seguir trabajando en él. */
+    val reading: Map<String, String> = emptyMap(),
     val message: String? = null,
     val signature: SignatureData? = null,
     val initials: SignatureData? = null,
@@ -207,6 +214,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openPdf(uri: Uri) {
         viewModelScope.launch {
+            val start = System.nanoTime()
             _state.update { it.copy(busy = "Leyendo el PDF…") }
             try {
                 val id = UUID.randomUUID().toString().take(8)
@@ -218,50 +226,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     target to n
                 }
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
-                var schema = analysis.schema
-                var failedPages = emptySet<Int>()
-                val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(schema.pdfHash) }
-                val context = analysis.words.filter { it.page == 0 && it.readable }.take(60).joinToString(" ") { it.text }
+                val cached = withContext(Dispatchers.IO) { c.storage.loadSchema(analysis.schema.pdfHash) }?.takeIf { it.labeled }
                 val useAi = settings.aiOn
-                if (cached != null && cached.labeled) {
-                    schema = cached
-                    // Si se rellenó sin IA, no se vuelve a leer sola: el lienzo ofrece hacerlo.
-                    if (schema.profile == null && useAi && !schema.withoutAi) {
-                        _state.update { it.copy(busy = "$aiName está viendo qué documento es…") }
-                        schema = schema.copy(profile = runCatching { c.profiler.profile(file, context) }.getOrNull())
-                        if (schema.profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
-                    }
-                } else if (useAi) {
-                    val needsLabels = schema.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty()
-                    _state.update { it.copy(busy = "$aiName está leyendo el documento…") }
-                    // Qué documento es y qué hay que aportar, a la vez que se etiquetan los campos.
-                    val base = schema
-                    val (result, profile) = coroutineScope {
-                        val prof = async { runCatching { c.profiler.profile(file, context) }.getOrNull() }
-                        val lab = if (!needsLabels) FieldLabeler.Result(base, emptySet()) else runCatching {
-                            c.labeler.label(file, base, analysis.pagesWithoutText, context) { p: FieldLabeler.Progress ->
-                                _state.update { s -> s.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
-                            }
-                        }.onSuccess { aiWorked(it.failedPages.isEmpty()) }.getOrElse { e ->
-                            aiWorked(false)
-                            say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
-                            FieldLabeler.Result(base, emptySet())
-                        }
-                        lab to prof.await()
-                    }
-                    schema = result.schema.copy(profile = profile)
-                    failedPages = result.failedPages
-                    if (schema.labeled || profile != null) withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
-                }
-                schema = Fichas.apply(recheck(schema, analysis.text), analysis.printed)
-                // Un PDF que se rellenó sin IA tampoco se manda ahora por su cuenta.
-                if (schema.guide == null && useAi && schema.labeled && !schema.withoutAi) {
-                    _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
-                    aiGuide(file, schema, analysis.text)?.let { g ->
-                        schema = schema.copy(guide = g)
-                        withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
-                    }
-                }
+                val schema = Fichas.apply(recheck(cached ?: analysis.schema, analysis.text), analysis.printed)
                 val session = Session(
                     id = id,
                     pdfName = name,
@@ -274,14 +241,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 persist(session)
                 undo.clear()
                 _state.update { it.copy(session = session, screen = Screen.CANVAS, output = null, undoSteps = 0) }
-                findDocRules()
+                // Un PDF que se rellenó sin IA no se manda ahora por su cuenta: el lienzo ofrece hacerlo.
+                val withAi = useAi && cached?.withoutAi != true
+                // El PDF ya se ve. La IA sigue leyendo y lo que averigua va saliendo encima.
+                if (withAi) readWithAi(session, analysis, needsLabels = cached == null, needsProfile = cached?.profile == null, start = start)
                 when {
-                    failedPages.isNotEmpty() -> say(failedPagesText(failedPages))
                     !useAi && analysis.pagesWithoutText.isNotEmpty() -> say(scannedText(analysis.pagesWithoutText))
                     !useAi && analysis.words.isNotEmpty() && !TextRepair.legible(analysis.text) ->
                         say("El texto de este PDF no se puede leer, así que los campos salen sin nombre. Tócalos para rellenarlos, o usa la IA, que lo lee como imagen.")
                     analysis.isXfa -> say("Este PDF usa un formulario XFA: se rellenará dibujando el texto encima.")
-                    schema.visible.isEmpty() -> say("No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno.")
+                    schema.visible.isEmpty() && !(withAi && cached == null) -> say(NO_FIELDS)
                     !useAi && schema.guide == null -> say("No conozco este formulario, así que no sé qué casillas te tocan: rellena las que necesites.")
                 }
             } catch (e: Exception) {
@@ -292,12 +261,120 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Trámites cuyos campos se están nombrando. Termina cuando ya tienen nombre o ha fallado. */
+    private val naming = HashMap<String, CompletableDeferred<Unit>>()
+
+    private fun reading(id: String, text: String?) =
+        _state.update { it.copy(reading = if (text == null) it.reading - id else it.reading + (id to text)) }
+
+    private fun contextOf(a: Analysis) = a.words.filter { it.page == 0 && it.readable }.take(60).joinToString(" ") { it.text }
+
+    /**
+     * Lee con la IA un trámite que ya está abierto. Los nombres de los campos van saliendo página a página;
+     * a la vez se averigua qué documento es y, en cuanto hay nombres, qué casillas hacen falta.
+     */
+    private fun readWithAi(s: Session, analysis: Analysis, needsLabels: Boolean, needsProfile: Boolean, start: Long) {
+        val id = s.id
+        val file = File(s.pdfPath)
+        val context = contextOf(analysis)
+        val sent = s.schema
+        val named = CompletableDeferred<Unit>()
+        naming[id] = named
+        fun mark(step: String, ok: Boolean = true) = note(step, start, ok)
+        mark(AiTimes.SHOWN)
+        reading(id, "$aiName está leyendo el documento…")
+        viewModelScope.launch {
+            var allGood = true
+            try {
+                coroutineScope {
+                    if (needsProfile) launch {
+                        val profile = runCatching { c.profiler.profile(file, context) }.getOrNull()
+                        if (profile == null) allGood = false
+                        else change(id) { cur -> cur.copy(schema = Fichas.apply(cur.schema.copy(profile = profile), analysis.printed)) }
+                    }
+                    if (needsLabels && (sent.fields.isNotEmpty() || analysis.pagesWithoutText.isNotEmpty())) {
+                        val failed = readNames(id, file, sent, analysis, context)
+                        if (failed == null || failed.isNotEmpty()) allGood = false
+                        mark(AiTimes.NAMED, ok = failed?.isEmpty() == true)
+                    }
+                    named.complete(Unit)
+                    val now = sessionOf(id)?.schema
+                    if (now != null && now.guide == null && now.labeled) {
+                        reading(id, "$aiName está viendo qué casillas hacen falta. Puedes seguir mientras tanto.")
+                        val g = aiGuide(file, now, analysis.text)
+                        if (g == null) allGood = false
+                        else change(id) { cur -> if (cur.schema.guide == null) cur.copy(schema = cur.schema.copy(guide = g)) else cur }
+                    }
+                }
+                sessionOf(id)?.schema?.let { done ->
+                    if (done.labeled || done.profile != null) withContext(Dispatchers.IO) { runCatching { c.storage.saveSchema(done) } }
+                }
+                mark(AiTimes.ALL, ok = allGood)
+                if (_state.value.session?.id == id) findDocRules()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                say("La IA no pudo terminar de leer el PDF: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                named.complete(Unit)
+                naming.remove(id)
+                reading(id, null)
+            }
+        }
+    }
+
+    /** Nombra los campos y los va poniendo en el trámite. Devuelve las páginas que fallaron; null si fallaron todas. */
+    private suspend fun readNames(id: String, file: File, sent: FormSchema, analysis: Analysis, context: String): Set<Int>? {
+        val here = { _state.value.session?.id == id }
+        val result = runCatching {
+            c.labeler.label(file, sent, analysis.pagesWithoutText, context) { p ->
+                reading(id, "$aiName está leyendo los campos… página ${p.done} de ${p.total}")
+                val read = p.fields ?: return@label
+                change(id) { cur ->
+                    val fields = Reading.put(cur.schema.fields, sent.fields, read)
+                    val schema = Fichas.apply(cur.schema.copy(fields = fields, aiSpots = cur.schema.aiSpots + p.spots), analysis.printed)
+                    cur.copy(
+                        schema = schema,
+                        values = smartMerge(schema, matchesOf(cur), Reading.values(cur.schema.fields, schema.fields, cur.values)),
+                        spots = signSpots(schema, analysis.spots),
+                    )
+                }
+            }
+        }.getOrElse { e ->
+            aiWorked(false)
+            if (here()) say("No se pudo usar la IA (${e.message}). Puedes nombrar los campos a mano.")
+            return null
+        }
+        val failed = result.failedPages
+        aiWorked(failed.isEmpty())
+        change(id) { it.copy(schema = it.schema.copy(labeled = failed.isEmpty())) }
+        // Se guarda ya: si se cierra la app durante lo que queda, esto no hay que volver a pedirlo.
+        if (failed.isEmpty()) sessionOf(id)?.schema?.let { withContext(Dispatchers.IO) { runCatching { c.storage.saveSchema(it) } } }
+        if (here()) {
+            if (failed.isNotEmpty()) say(failedPagesText(failed))
+            else if (sessionOf(id)?.schema?.visible?.isEmpty() == true) say(NO_FIELDS)
+        }
+        return failed
+    }
+
+    private fun note(step: String, start: Long, ok: Boolean) {
+        val ms = (System.nanoTime() - start) / 1_000_000
+        val model = settings.modelFor(settings.provider)
+        viewModelScope.launch(Dispatchers.IO) { c.storage.addTime(AiTime(step = step, ms = ms, model = model, ok = ok, fast = settings.fast)) }
+    }
+
+    fun times(): List<AiTime> = c.storage.times()
+    fun clearTimes() = c.storage.clearTimes()
+
     fun openSession(id: String) {
         viewModelScope.launch {
-            val s = withContext(Dispatchers.IO) { c.storage.load(id) } ?: return@launch say("No se encontró el trámite")
-            undo.clear()
-            // Las fichas mejoran con cada versión: se usa la de ahora, no la que se guardó.
-            _state.update { it.copy(session = s.copy(schema = Fichas.apply(s.schema)), screen = Screen.CANVAS, output = null, undoSteps = 0) }
+            // Con el cerrojo, para no perder lo que la IA esté apuntando en él en ese momento.
+            val s = lock.withLock {
+                withContext(Dispatchers.IO) { c.storage.load(id) }?.also { s ->
+                    undo.clear()
+                    // Las fichas mejoran con cada versión: se usa la de ahora, no la que se guardó.
+                    _state.update { it.copy(session = s.copy(schema = Fichas.apply(s.schema)), screen = Screen.CANVAS, output = null, undoSteps = 0) }
+                }
+            } ?: return@launch say("No se encontró el trámite")
             findDocRules()
             refreshFromPdf(s)
         }
@@ -318,48 +395,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun doRelabel() {
         val s = _state.value.session ?: return
+        if (s.id in _state.value.reading) return say("$aiName ya está leyendo este PDF.")
+        val named = CompletableDeferred<Unit>()
+        naming[s.id] = named
+        reading(s.id, "$aiName está leyendo los campos…")
         viewModelScope.launch {
-            _state.update { it.copy(busy = "$aiName está leyendo los campos…") }
             try {
                 val file = File(s.pdfPath)
                 val analysis = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }
-                val keepUser = s.schema.fields.filter { it.source == FieldSource.USER }
-                val context = analysis.words.filter { it.page == 0 && it.readable }.take(60).joinToString(" ") { it.text }
-                val result = c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
-                    _state.update { st -> st.copy(busy = "$aiName está leyendo los campos… página ${p.done} de ${p.total}") }
+                val context = contextOf(analysis)
+                val (result, profile) = coroutineScope {
+                    val prof = async { s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull() }
+                    c.labeler.label(file, analysis.schema, analysis.pagesWithoutText, context) { p ->
+                        reading(s.id, "$aiName está leyendo los campos… página ${p.done} de ${p.total}")
+                    } to prof.await()
                 }
                 aiWorked(result.failedPages.isEmpty())
-                val profile = s.schema.profile ?: runCatching { c.profiler.profile(file, context) }.getOrNull()
                 val failed = result.failedPages
-                // Las páginas que fallan esta vez conservan lo que ya se sabía de ellas.
-                val kept = s.schema.fields.filter { it.source != FieldSource.USER && it.box.page in failed }
-                val labeled = result.schema.copy(
-                    fields = result.schema.fields.filter { it.box.page !in failed } + kept + keepUser,
-                    aiSpots = result.schema.aiSpots + s.schema.aiSpots.filter { it.box.page in failed },
-                    profile = profile,
-                )
                 if (failed.isNotEmpty()) say(failedPagesText(failed))
-                var schema = Fichas.apply(labeled, analysis.printed)
-                if (schema.guide == null) {
-                    _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
-                    schema = schema.copy(guide = aiGuide(file, schema, analysis.text))
-                }
-                withContext(Dispatchers.IO) { c.storage.saveSchema(schema) }
-                mutateNow {
-                    it.copy(
-                        schema = schema,
-                        // Con otras preguntas, las respuestas de antes ya no valen.
-                        answers = if (schema.guide?.questions == it.schema.guide?.questions) it.answers else emptyMap(),
-                        values = smartMerge(schema, matchesOf(it), it.values),
-                        spots = signSpots(schema, analysis.spots),
+                val before = sessionOf(s.id)?.schema?.guide
+                change(s.id) { cur ->
+                    // Las páginas que fallan esta vez conservan lo que ya se sabía de ellas.
+                    val kept = cur.schema.fields.filter { it.source != FieldSource.USER && it.box.page in failed }
+                    val keepUser = cur.schema.fields.filter { it.source == FieldSource.USER }
+                    val mine = keepUser.map { it.id }.toSet()
+                    val schema = Fichas.apply(
+                        result.schema.copy(
+                            fields = result.schema.fields.filter { it.box.page !in failed && it.id !in mine } + kept + keepUser,
+                            aiSpots = result.schema.aiSpots + cur.schema.aiSpots.filter { it.box.page in failed },
+                            profile = profile,
+                        ),
+                        analysis.printed,
                     )
+                    cur.copy(schema = schema, values = smartMerge(schema, matchesOf(cur), cur.values), spots = signSpots(schema, analysis.spots))
                 }
-                findDocRules()
+                named.complete(Unit)
+                val now = sessionOf(s.id)?.schema
+                if (now != null && now.guide == null) {
+                    reading(s.id, "$aiName está viendo qué casillas hacen falta. Puedes seguir mientras tanto.")
+                    aiGuide(file, now, analysis.text)?.let { g -> change(s.id) { it.copy(schema = it.schema.copy(guide = g)) } }
+                }
+                // Con otras preguntas, las respuestas de antes ya no valen.
+                change(s.id) { if (it.schema.guide?.questions == before?.questions) it else it.copy(answers = emptyMap()) }
+                sessionOf(s.id)?.schema?.let { withContext(Dispatchers.IO) { c.storage.saveSchema(it) } }
+                if (_state.value.session?.id == s.id) findDocRules()
             } catch (e: Exception) {
                 aiWorked(false)
                 say("No se pudo etiquetar: ${e.message}")
             } finally {
-                _state.update { it.copy(busy = null) }
+                named.complete(Unit)
+                naming.remove(s.id)
+                reading(s.id, null)
             }
         }
     }
@@ -400,22 +486,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun doFindGuide() {
         val s = _state.value.session ?: return
+        if (s.id in _state.value.reading) return
+        reading(s.id, "$aiName está viendo qué casillas hacen falta. Puedes seguir mientras tanto.")
         viewModelScope.launch {
-            _state.update { it.copy(busy = "$aiName está viendo qué casillas hacen falta…") }
             try {
                 val file = File(s.pdfPath)
                 val text = withContext(Dispatchers.Default) { c.analyzer.analyze(file) }.text
                 val guide = c.guides.build(file, s.schema.fillable, text)
                 aiWorked(true)
                 if (guide.questions.isEmpty()) say("Este formulario no dice que haya casillas solo para algunos casos.")
-                mutateNow { if (it.id == s.id) it.copy(schema = it.schema.copy(guide = guide), answers = emptyMap()) else it }
-                rememberSchema()
-                findDocRules()
+                change(s.id) { it.copy(schema = it.schema.copy(guide = guide), answers = emptyMap()) }
+                if (_state.value.session?.id == s.id) {
+                    rememberSchema()
+                    findDocRules()
+                }
             } catch (e: Exception) {
                 aiWorked(false)
                 say("No se pudo ver qué casillas hacen falta: ${e.message}")
             } finally {
-                _state.update { it.copy(busy = null) }
+                reading(s.id, null)
             }
         }
     }
@@ -589,15 +678,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (added.size < uris.size) say("Algún fichero no se pudo copiar")
-            mutate { it.copy(docs = it.docs + added) }
+            change(s.id) { it.copy(docs = it.docs + added) }
             if (!useAi) return@launch
+            // Sin saber qué es cada campo, la IA buscaría peor en el documento: se espera a los nombres.
+            naming[s.id]?.await()
             val sem = Semaphore(3)
-            added.forEach { d -> launch { sem.withPermit { extract(d.id) } } }
+            added.forEach { d -> launch { sem.withPermit { extract(s.id, d.id) } } }
         }
     }
 
     fun retryDoc(id: String) {
-        if (settings.aiOn) withConsent { viewModelScope.launch { extract(id) } }
+        val sid = _state.value.session?.id ?: return
+        if (settings.aiOn) withConsent {
+            viewModelScope.launch {
+                naming[sid]?.await()
+                extract(sid, id)
+            }
+        }
     }
 
     fun removeDoc(id: String) {
@@ -610,14 +707,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (path != null) viewModelScope.launch(Dispatchers.IO) { runCatching { File(path).delete() } }
     }
 
-    private suspend fun extract(docId: String) {
-        val doc = _state.value.session?.docs?.firstOrNull { it.id == docId } ?: return
-        val fields = _state.value.session?.schema?.fillable.orEmpty()
-        mutateNow { s -> s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.READING, error = null) else it }) }
+    private suspend fun extract(sessionId: String, docId: String) {
+        val session = sessionOf(sessionId) ?: return
+        val doc = session.docs.firstOrNull { it.id == docId } ?: return
+        val fields = session.schema.fillable
+        change(sessionId) { s -> s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.READING, error = null) else it }) }
         try {
             val r = c.extractor.extract(doc, fields)
             aiWorked(true)
-            mutateNow { s ->
+            change(sessionId) { s ->
+                if (s.docs.none { it.id == docId }) return@change s // lo ha quitado mientras se leía
                 val others = matchesOf(s).filter { it.docId != docId }
                 val all = others + r.matches
                 s.copy(
@@ -629,7 +728,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         } catch (e: Exception) {
             aiWorked(false)
-            mutateNow { s ->
+            change(sessionId) { s ->
                 s.copy(docs = s.docs.map { if (it.id == docId) it.copy(status = DocStatus.ERROR, error = e.message ?: "Error") else it })
             }
         }
@@ -770,6 +869,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Cambia un trámite concreto aunque ya no sea el que se ve: lo que la IA averigua llega más tarde, y
+     * apuntarlo en el que esté abierto mezclaría datos de dos trámites.
+     */
+    private suspend fun change(id: String, f: (Session) -> Session) {
+        lock.withLock {
+            val open = _state.value.session?.takeIf { it.id == id }
+            val next = f(open ?: withContext(Dispatchers.IO) { c.storage.load(id) } ?: return)
+            if (_state.value.session?.id == id) _state.update { it.copy(session = next) }
+            persist(next)
+        }
+    }
+
+    private suspend fun sessionOf(id: String): Session? =
+        _state.value.session?.takeIf { it.id == id } ?: withContext(Dispatchers.IO) { c.storage.load(id) }
+
     private suspend fun persist(s: Session) = withContext(Dispatchers.IO) {
         runCatching { c.storage.save(s) }
     }
@@ -791,6 +906,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val NO_FIELDS = "No se han encontrado huecos. Mantén pulsado sobre la página para añadir uno."
+
         fun schemaOf(s: Session?): FormSchema? = s?.schema
         fun valueOf(s: Session, id: String): FieldValue = s.values[id] ?: FieldValue(id)
     }
