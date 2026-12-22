@@ -92,8 +92,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -109,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.core.content.FileProvider
 import com.mejoresiagratis.smartpdf.core.Box as PdfBox
 import com.mejoresiagratis.smartpdf.core.Candidate
@@ -131,7 +130,6 @@ import com.mejoresiagratis.smartpdf.ui.theme.EmptyRed
 import com.mejoresiagratis.smartpdf.ui.theme.ManualBlue
 import com.mejoresiagratis.smartpdf.ui.theme.OkGreen
 import com.mejoresiagratis.smartpdf.ui.theme.Review
-import kotlinx.coroutines.delay
 import java.io.File
 
 fun statusColor(s: ValueStatus): Color = when (s) {
@@ -507,14 +505,9 @@ private fun ColumnScope.FieldSheet(
         onNext(solved)
     }
 
-    // En un campo vacío, el teclado sale solo: lo normal es abrirlo para escribir.
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(field.id) {
-        if (isText && value.value.isBlank() && value.candidates.isEmpty() && !editMeaning) {
-            delay(250) // la ficha aún se está abriendo
-            runCatching { focus.requestFocus() }
-        }
-    }
+    // Al cambiar de campo se esconde el teclado, para ver la ficha entera; sale al tocar el campo de texto.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(field.id) { focus.clearFocus(force = true) }
 
     // Cada campo se empieza a leer por arriba, aunque en el anterior se hubiera bajado.
     val scroll = rememberScrollState()
@@ -579,6 +572,15 @@ private fun ColumnScope.FieldSheet(
         // --- Por qué revisar ---
         (value.message ?: statusReason(value.status))?.let { Notice(it) }
 
+        // Con varios valores encontrados, lo primero es elegir; si no, primero el campo para escribir.
+        val severalOptions = value.candidates.size > 1
+        val options = @Composable {
+            SectionLabel("Encontrado en tus documentos")
+            val isBox = field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO
+            value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, isBox = isBox, onPick = { text = c.value; onPick(c) }) }
+        }
+        if (severalOptions) options()
+
         // --- Valor ---
         when (field.type) {
             FieldType.CHECKBOX, FieldType.RADIO -> Row(
@@ -611,16 +613,14 @@ private fun ColumnScope.FieldSheet(
                     trailingIcon = if (text.isEmpty()) null else {
                         { IconButton(onClick = { text = "" }) { Icon(Icons.Default.Close, "Vaciar") } }
                     },
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
 
-        if (value.candidates.isNotEmpty()) {
-            SectionLabel("Encontrado en tus documentos")
-            val isBox = field.type == FieldType.CHECKBOX || field.type == FieldType.RADIO
-            value.candidates.forEach { c -> CandidateRow(c, chosen = c.value == value.value, isBox = isBox, onPick = { text = c.value; onPick(c) }) }
-        } else if (withAi && session.docs.isEmpty()) {
+        if (!severalOptions && value.candidates.isNotEmpty()) {
+            options()
+        } else if (value.candidates.isEmpty() && withAi && session.docs.isEmpty()) {
             Notice("Añade documentos (DNI, recibos, escrituras…) y la IA buscará este dato.", warn = false)
         }
         if (field.nearbyText.isNotBlank()) {
