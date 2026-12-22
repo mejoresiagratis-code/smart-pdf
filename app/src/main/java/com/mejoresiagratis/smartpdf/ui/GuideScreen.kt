@@ -75,6 +75,17 @@ private val STEPS = listOf(
     ),
 )
 
+/** Primer arranque: aún no se ha elegido con IA o sin IA, así que cuenta lo que vale para los dos caminos. */
+private val STEPS_WELCOME = listOf(
+    STEPS[0].copy(text = "Un formulario oficial, un contrato o un PDF escaneado. La app marca los huecos que hay que rellenar."),
+    STEPS[2].copy(
+        title = "Rellena sobre el propio PDF",
+        text = "Toca un hueco y escribe el dato; las casillas se marcan tocándolas. Si usas la IA, busca tus datos en el DNI, recibos o escrituras que añadas y tú los revisas.",
+    ),
+    STEPS[3],
+    STEPS[4],
+)
+
 /** Los mismos pasos sin IA: no se piden documentos, porque nadie los leería. */
 private val STEPS_MANUAL = listOf(
     STEPS[0].copy(text = "Un formulario oficial o un contrato. La app marca los huecos que encuentra. Si el PDF es un escaneo, los añades tú manteniendo pulsado."),
@@ -104,16 +115,16 @@ private val TIPS = listOf(
 
 /** Guía de bienvenida (primer arranque, paso a paso) o ficha de ayuda (todo en una página). */
 @Composable
-fun GuideScreen(guide: Guide, withAi: Boolean, onClose: () -> Unit) {
+fun GuideScreen(guide: Guide, withAi: Boolean, choiceNext: Boolean, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     when (guide) {
-        Guide.WELCOME -> WelcomeGuide(if (withAi) STEPS else STEPS_MANUAL, onClose)
+        Guide.WELCOME -> WelcomeGuide(STEPS_WELCOME, choiceNext, onClose)
         Guide.HELP -> HelpSheet(if (withAi) STEPS else STEPS_MANUAL, if (withAi) TIPS else TIPS_MANUAL, onClose)
     }
 }
 
 @Composable
-private fun WelcomeGuide(steps: List<GuideStep>, onClose: () -> Unit) {
+private fun WelcomeGuide(steps: List<GuideStep>, choiceNext: Boolean, onClose: () -> Unit) {
     var i by rememberSaveable { mutableIntStateOf(0) }
     val step = steps[i]
     val last = i == steps.lastIndex
@@ -151,7 +162,7 @@ private fun WelcomeGuide(steps: List<GuideStep>, onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (i > 0) TextButton(onClick = { i-- }) { Text("Atrás") }
                 Spacer(Modifier.weight(1f))
-                PrimaryButton(if (last) "Empezar" else "Siguiente", onClick = { if (last) onClose() else i++ })
+                PrimaryButton(if (!last) "Siguiente" else if (choiceNext) "Elegir cómo empezar" else "Empezar", onClick = { if (last) onClose() else i++ })
             }
         }
     }

@@ -19,6 +19,7 @@ import com.mejoresiagratis.smartpdf.core.FormField
 import com.mejoresiagratis.smartpdf.core.FormSchema
 import com.mejoresiagratis.smartpdf.core.FormSmarts
 import com.mejoresiagratis.smartpdf.core.SignSpot
+import com.mejoresiagratis.smartpdf.core.AiErrors
 import com.mejoresiagratis.smartpdf.core.Match
 import com.mejoresiagratis.smartpdf.core.Merger
 import com.mejoresiagratis.smartpdf.core.Placement
@@ -659,6 +660,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             aiWorked(ok)
             onResult(text, ok)
         }
+    }
+
+    /** Tras cambiar la clave o la IA en Ajustes: dice si ha quedado conectada. */
+    fun checkConnection() {
+        val name = aiName
+        ping { text, ok -> say(if (ok) "Conexión con $name establecida" else "No se ha podido conectar con $name. ${AiErrors.explain(text)}") }
     }
 
     companion object {
