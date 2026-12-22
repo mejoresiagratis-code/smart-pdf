@@ -20,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -36,26 +39,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mejoresiagratis.smartpdf.core.AiErrors
 import com.mejoresiagratis.smartpdf.data.AiMode
 import com.mejoresiagratis.smartpdf.data.AiProvider
 import com.mejoresiagratis.smartpdf.ui.theme.SmartPdf
 
 /**
- * Primera entrada: elegir con IA o sin IA. No se puede cerrar sin elegir, porque de ello depende
+ * Al terminar la guía, la primera vez: elegir con IA o sin IA. La elección se recuerda. No se puede cerrar sin elegir, porque de ello depende
  * si algo sale del móvil. Se puede cambiar después en Ajustes.
  */
 @Composable
 fun AiSetupDialog(vm: MainViewModel) {
     var withKey by rememberSaveable { mutableStateOf(false) }
+    var connected by rememberSaveable { mutableStateOf(false) }
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false),
@@ -66,7 +73,11 @@ fun AiSetupDialog(vm: MainViewModel) {
                     .padding(horizontal = 20.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (withKey) KeyStep(vm, onBack = { withKey = false }) else ChoiceStep(vm, onAi = { withKey = true })
+                when {
+                    connected -> ConnectedStep(vm)
+                    withKey -> KeyStep(vm, onBack = { withKey = false }, onConnected = { connected = true })
+                    else -> ChoiceStep(vm, onAi = { withKey = true })
+                }
             }
         }
     }
@@ -115,8 +126,9 @@ private fun ChoiceCard(title: String, points: List<String>, action: @Composable 
 }
 
 @Composable
-private fun KeyStep(vm: MainViewModel, onBack: () -> Unit) {
+private fun KeyStep(vm: MainViewModel, onBack: () -> Unit, onConnected: () -> Unit) {
     val st = vm.settings
+    val keyboard = LocalSoftwareKeyboardController.current
     var provider by remember { mutableStateOf(st.provider) }
     var key by remember(provider) { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
@@ -130,7 +142,7 @@ private fun KeyStep(vm: MainViewModel, onBack: () -> Unit) {
     ProviderPicker(provider, hasKey = st::hasKey, onPick = { if (!checking) provider = it })
     KeyField(provider, key, hasKey = false, onChange = { key = it; error = null })
     if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
-    error?.let { Notice("No se pudo conectar con ${provider.label}. $it") }
+    error?.let { Notice("No se ha podido conectar con ${provider.label}. $it") }
     PrimaryButton(
         if (checking) "Comprobando…" else "Comprobar y continuar",
         enabled = key.isNotBlank() && !checking,
@@ -139,11 +151,15 @@ private fun KeyStep(vm: MainViewModel, onBack: () -> Unit) {
             st.aiMode = AiMode.UNSET
             st.provider = provider
             st.setKey(provider, key)
+            keyboard?.hide() // para que se vea el resultado
             checking = true
             error = null
             vm.ping { text, ok ->
                 checking = false
-                if (ok) vm.finishSetup(AiMode.AI) else error = text
+                if (ok) {
+                    st.aiMode = AiMode.AI // ya está elegido, aunque se cierre la app sin tocar «Empezar»
+                    onConnected()
+                } else error = AiErrors.explain(text)
             }
         },
         modifier = Modifier.fillMaxWidth(),
@@ -151,6 +167,25 @@ private fun KeyStep(vm: MainViewModel, onBack: () -> Unit) {
     // Sin cobertura o con el servicio caído, la clave puede estar bien: no se bloquea a nadie por eso.
     if (error != null) TextButton(onClick = { vm.finishSetup(AiMode.AI, unchecked = true) }, modifier = Modifier.fillMaxWidth()) { Text("Continuar con esta clave") }
     TextButton(onClick = onBack, enabled = !checking, modifier = Modifier.fillMaxWidth()) { Text("Atrás") }
+}
+
+/** La conexión funciona: se dice claramente antes de cerrar. */
+@Composable
+private fun ConnectedStep(vm: MainViewModel) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 72.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(Icons.Default.CheckCircle, null, Modifier.size(88.dp), tint = SmartPdf.fields.ready)
+        Text("Conexión establecida", style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+        Text(
+            "${vm.settings.provider.label} ha respondido y tu clave funciona. La app lo recordará; puedes cambiarlo en Ajustes.",
+            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton("Empezar", onClick = { vm.finishSetup(AiMode.AI) }, modifier = Modifier.fillMaxWidth())
+    }
 }
 
 /** Una fila por IA: el nombre cabe siempre entero y se ve cuál tiene ya clave. */

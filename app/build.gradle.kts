@@ -15,12 +15,23 @@ android {
         applicationId = "com.mejoresiagratis.smartpdf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.0.0-alpha09"
+        versionCode = 10
+        versionName = "2.0.0-alpha10"
 
         // Carpeta del proxy de Claude (la clave de la API vive SOLO en el servidor).
         // Se puede cambiar en Ajustes sin recompilar.
         buildConfigField("String", "PROXY_BASE_URL", "\"https://datingtrck.com/pdf/\"")
+    }
+
+    // Las versiones de prueba van siempre con la misma firma: así una se instala encima de la otra
+    // sin perder los datos. Es pública a propósito; la de Google Play será otra y nunca irá aquí.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("firma/pruebas.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {

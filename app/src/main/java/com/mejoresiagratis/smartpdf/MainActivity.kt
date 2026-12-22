@@ -68,9 +68,10 @@ class MainActivity : ComponentActivity() {
                         Screen.DONE -> DoneScreen(vm, state)
                     }
                     if (state.askConsent) AiConsentDialog(vm, onAnswer = vm::answerConsent)
-                    // Primero se elige con IA o sin IA; la guía de bienvenida cuenta los pasos de ese camino.
-                    if (state.needsSetup) AiSetupDialog(vm)
-                    else state.guide?.let { GuideScreen(it, withAi = state.ai != AiStatus.OFF, onClose = vm::closeGuide) }
+                    // La primera vez: la guía y, al terminarla o saltarla, elegir con IA o sin IA.
+                    val guide = state.guide
+                    if (guide != null) GuideScreen(guide, withAi = state.ai != AiStatus.OFF, choiceNext = state.needsSetup, onClose = vm::closeGuide)
+                    else if (state.needsSetup) AiSetupDialog(vm)
                     SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
                 }
             }

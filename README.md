@@ -5,7 +5,7 @@ formulario (AcroForm) o plano. Sin formularios predefinidos ni campos fijos.
 
 ## Con IA o sin IA
 
-La primera vez, la app obliga a elegir. Se cambia después en Ajustes, y un indicador dice siempre cuál está activa.
+La primera vez, al terminar la guía, la app pide elegir y lo recuerda. Con IA, comprueba la conexión antes de seguir. Se cambia después en Ajustes, y un indicador dice siempre cuál está activa.
 
 - **Con IA:** hace falta una clave de Claude, ChatGPT o Grok (o un servidor propio). Son los pasos de abajo.
 - **Sin IA:** nada sale del móvil. Se detectan los huecos de los PDF rellenables y planos, se escriben los

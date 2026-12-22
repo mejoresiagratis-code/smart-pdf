@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mejoresiagratis.smartpdf.core.AiErrors
 import com.mejoresiagratis.smartpdf.core.DocStatus
 import com.mejoresiagratis.smartpdf.core.Progress
 import com.mejoresiagratis.smartpdf.core.Session
@@ -301,7 +302,13 @@ fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
         vm.refreshAi()
     }
     // Como en los ajustes del móvil: lo que cambias queda guardado al salir, sin un botón aparte.
-    val close = { save(); onClose() }
+    // Con una clave nueva u otra IA se comprueba la conexión y se avisa del resultado.
+    val close = {
+        val changed = useAi && (key.isNotBlank() || provider != st.provider)
+        save()
+        onClose()
+        if (changed && st.aiOn) vm.checkConnection()
+    }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Scaffold(
             topBar = {
@@ -365,8 +372,9 @@ fun SettingsDialog(vm: MainViewModel, onClose: () -> Unit) {
                 if (useAi) TonalButton("Probar conexión", onClick = {
                     save()
                     hasKey = st.hasKey(provider)
+                    key = "" // ya está guardada; al salir no se vuelve a comprobar
                     ping = "Probando…"
-                    if (st.aiOn) vm.ping { text, _ -> ping = text } else ping = "Falta la clave de ${provider.label}"
+                    if (st.aiOn) vm.ping { text, ok -> ping = if (ok) "Conexión con ${provider.label} establecida" else AiErrors.explain(text) } else ping = "Falta la clave de ${provider.label}"
                 }, modifier = Modifier.fillMaxWidth())
                 ping?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 Spacer(Modifier.navigationBarsPadding().imePadding().height(24.dp))
