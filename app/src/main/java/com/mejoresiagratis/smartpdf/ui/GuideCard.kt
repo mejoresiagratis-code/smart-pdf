@@ -40,7 +40,14 @@ fun GuideCard(guide: FormGuide, answers: Map<String, Answer>, skipped: Int, onOp
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(chosen?.text ?: "¿Qué casillas te tocan?", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        chosen?.text ?: "¿Qué casillas te tocan?",
+                        style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    BetaTag()
+                }
                 val parts = listOfNotNull(
                     skipped.takeIf { it > 0 }?.let { skippedText(it) },
                     left.takeIf { it > 0 }?.let { if (it == 1) "Queda 1 pregunta" else "Quedan $it preguntas" },
@@ -69,7 +76,11 @@ fun GuideSheet(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SheetTitle("¿Qué casillas te tocan?", "Las que no te hagan falta se verán en gris y dejarán de contar. No se borra nada y puedes rellenarlas igual.")
+        SheetTitle(
+            "¿Qué casillas te tocan?",
+            "Está en fase beta y puede equivocarse: revisa las casillas en gris antes de presentar el PDF. No se borra nada y puedes rellenarlas igual.",
+            action = { BetaTag() },
+        )
         if (guide.rules.any { it.source == RuleSource.AI }) {
             Notice("Una parte está sin comprobar. En esas casillas verás un aviso y seguirán contando como pendientes.")
         }

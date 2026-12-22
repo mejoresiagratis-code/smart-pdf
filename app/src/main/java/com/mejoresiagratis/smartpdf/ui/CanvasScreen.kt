@@ -342,7 +342,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                     )
                 } else if (guide == null && withAi && state.busy == null && fields.isNotEmpty() && s.schema.labeled && !s.schema.withoutAi) {
                     TonalButton(
-                        "Ver qué casillas me hacen falta", icon = Icons.Default.AutoAwesome, onClick = { vm.findGuide() },
+                        "Ver qué casillas me hacen falta", icon = Icons.Default.AutoAwesome, beta = true, onClick = { vm.findGuide() },
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
                 }
