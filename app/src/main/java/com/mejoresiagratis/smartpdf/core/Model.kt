@@ -124,6 +124,10 @@ data class FormSchema(
     val docRules: DocRules? = null,
 ) {
     val visible get() = fields.filter { !it.hidden }
+    /** La guía con todas las preguntas que se hacen: las del formulario y las de la documentación. */
+    val asked: FormGuide? get() = guide?.let { g ->
+        g.copy(questions = g.questions + docRules?.takeIf { it.questions == g.questions }?.extra.orEmpty())
+    }
     /** Los que rellena la persona: en estos se proponen datos. */
     val fillable get() = visible.filter { !it.office }
 }

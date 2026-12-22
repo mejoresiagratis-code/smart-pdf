@@ -51,7 +51,17 @@ data class DocRule(val doc: String, val anyOf: List<String>)
 
 /** Qué documentación depende de las respuestas. Solo vale para las preguntas con las que se hizo. */
 @Serializable
-data class DocRules(val questions: List<Question>, val rules: List<DocRule> = emptyList())
+data class DocRules(
+    val questions: List<Question>,
+    val rules: List<DocRule> = emptyList(),
+    /** Preguntas de más, que solo sirven para saber qué documentación aportar. */
+    val extra: List<Question> = emptyList(),
+) {
+    companion object {
+        /** Con este prefijo no se confunden con las preguntas del formulario. */
+        const val EXTRA_ID = "doc:"
+    }
+}
 
 /** Pregunta tal como la propone la IA. [procedure]: es uno de los trámites que permite el formulario. */
 data class RawQuestion(val text: String, val procedure: Boolean)
@@ -153,7 +163,7 @@ object Relevance {
     fun docNeed(doc: String, docRules: DocRules?, guide: FormGuide?, answers: Map<String, Answer>): Need {
         if (docRules == null || guide == null || docRules.questions != guide.questions) return Need.NORMAL
         val ids = docRules.rules.filter { it.doc == doc }.flatMap { it.anyOf }
-        val known = guide.questions.map { it.id }.toSet()
+        val known = (guide.questions + docRules.extra).map { it.id }.toSet()
         return when {
             ids.isEmpty() -> Need.NORMAL
             ids.any { it in known && answers[it] == Answer.YES } -> Need.NEEDED

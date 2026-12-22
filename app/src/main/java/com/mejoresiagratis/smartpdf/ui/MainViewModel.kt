@@ -13,6 +13,7 @@ import com.mejoresiagratis.smartpdf.core.Box
 import com.mejoresiagratis.smartpdf.core.Candidate
 import com.mejoresiagratis.smartpdf.core.DocKind
 import com.mejoresiagratis.smartpdf.core.DocKinds
+import com.mejoresiagratis.smartpdf.core.DocRules
 import com.mejoresiagratis.smartpdf.core.DocStatus
 import com.mejoresiagratis.smartpdf.core.Fichas
 import com.mejoresiagratis.smartpdf.core.FieldSource
@@ -411,9 +412,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun findDocRules() {
         val s = _state.value.session ?: return
-        val questions = s.schema.guide?.questions.orEmpty()
+        val questions = s.schema.guide?.questions ?: return
         val profile = s.schema.profile ?: return
-        if (!settings.aiOn || needsConsent || questions.isEmpty() || profile.requiredDocs.isEmpty()) return
+        if (!settings.aiOn || needsConsent || profile.requiredDocs.isEmpty()) return
         if (s.schema.docRules?.questions == questions) return
         viewModelScope.launch {
             val rules = runCatching { c.guides.docRules(profile, questions) }.getOrNull() ?: return@launch
@@ -421,7 +422,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mutateNow { cur ->
                 // Mientras tanto se pudo abrir otro trámite o cambiar las preguntas.
                 if (cur.id != s.id || cur.schema.guide?.questions != questions || cur.schema.profile != profile) cur
-                else { saved = true; cur.copy(schema = cur.schema.copy(docRules = rules)) }
+                else {
+                    saved = true
+                    cur.copy(
+                        schema = cur.schema.copy(docRules = rules),
+                        answers = cur.answers.filterKeys { !it.startsWith(DocRules.EXTRA_ID) },
+                    )
+                }
             }
             if (saved) rememberSchema()
         }

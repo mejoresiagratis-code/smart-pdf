@@ -333,7 +333,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
                     )
                 }
-                val guide = s.schema.guide
+                val guide = s.schema.asked
                 if (guide != null && guide.questions.isNotEmpty()) {
                     GuideCard(
                         guide, s.answers,
@@ -435,7 +435,7 @@ fun CanvasScreen(vm: MainViewModel, state: UiState) {
         }
     }
 
-    if (showGuide) s.schema.guide?.let { g ->
+    if (showGuide) s.schema.asked?.let { g ->
         ModalBottomSheet(onDismissRequest = { showGuide = false }) {
             GuideSheet(
                 g, s.answers, skipped = fields.count { s.needOf(it) == Need.NOT_NEEDED },

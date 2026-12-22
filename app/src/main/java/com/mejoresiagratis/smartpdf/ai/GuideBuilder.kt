@@ -67,11 +67,15 @@ class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtrac
             })),
             schema = DOCS_SCHEMA,
         )
-        return DocRules(questions, out.list("rules").mapNotNull { r ->
+        val extra = out.list("new_questions").mapIndexed { i, q -> Question("${DocRules.EXTRA_ID}${i + 1}", q.s("text").trim()) }
+        val all = questions + extra
+        val rules = out.list("rules").mapNotNull { r ->
             val doc = docs.getOrNull(r.i("doc") - 1) ?: return@mapNotNull null
             // Un número que no existe se conserva: así el documento se sigue pidiendo.
-            DocRule(doc.name, r.ints("only_if").map { questions.getOrNull(it - 1)?.id ?: "?" })
-        }.filter { it.anyOf.isNotEmpty() })
+            DocRule(doc.name, r.ints("only_if").map { n -> all.getOrNull(n - 1)?.takeIf { it.text.isNotBlank() }?.id ?: "?" })
+        }.filter { it.anyOf.isNotEmpty() }
+        val used = rules.flatMap { it.anyOf }.toSet()
+        return DocRules(questions, rules, extra.filter { it.id in used })
     }
 
     private fun JsonObject.ints(key: String): List<Int> = (this[key] as? JsonArray).orEmpty()
@@ -112,12 +116,20 @@ class GuideBuilder(private val proxy: ClaudeProxy, private val loader: DocExtrac
             es «sí» («Libro de familia» si tiene hijos a su cargo). doc y only_if son los números de las listas.
             Los documentos que no pongas se piden siempre.
 
-            Si un documento sirve también para algo que las preguntas no cubren, no lo pongas. Si sirve para
-            varios casos, pon todas las preguntas en only_if. Ocultar un documento que sí hace falta es un error
+            Si con esas preguntas no se puede saber si un documento hace falta, añade en new_questions la que
+            falte, de sí o no, corta, sencilla y que cubra todos los casos en los que se pide. Para un
+            certificado de discapacidad que puede ser de la persona o de su familia: «¿Tú o alguien de tu familia
+            que pongas en el formulario tenéis una discapacidad reconocida?». Se numeran a continuación de las que
+            ya hay. No repitas una que ya esté. Máximo 4, y ninguna para lo que se pide siempre, como el DNI.
+
+            Si un documento sirve para varios casos, pon todas las preguntas en only_if. Ocultar un documento que sí hace falta es un error
             grave: ante la duda, no lo pongas.
         """.trimIndent()
 
-        private val DOCS_SCHEMA: JsonObject = obj("rules" to arr(obj("doc" to int(), "only_if" to arr(int()))))
+        private val DOCS_SCHEMA: JsonObject = obj(
+            "new_questions" to arr(obj("text" to str())),
+            "rules" to arr(obj("doc" to int(), "only_if" to arr(int()))),
+        )
 
         private val SCHEMA: JsonObject = obj(
             "questions" to arr(obj("text" to str(), "procedure" to bool())),

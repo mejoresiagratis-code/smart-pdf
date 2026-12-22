@@ -132,4 +132,16 @@ class RelevanceTest {
         val otras = g.copy(questions = g.questions.take(1))
         assertEquals(Need.NORMAL, Relevance.docNeed("Libro", r, otras, mapOf("hijos" to Answer.NO)))
     }
+
+    @Test fun `las preguntas de la documentacion se suman a las del formulario`() {
+        val g = guide()
+        val dis = Question("doc:1", "¿Discapacidad?")
+        val r = DocRules(g.questions, listOf(DocRule("Certificado", listOf("doc:1"))), listOf(dis))
+        val s = FormSchema("x", emptyList(), emptyList(), true, guide = g, docRules = r)
+        assertEquals(g.questions + dis, s.asked!!.questions)
+        assertEquals(g.questions, s.copy(docRules = r.copy(questions = emptyList())).asked!!.questions)
+        val no = Relevance.answer(s.asked!!, emptyMap(), "doc:1", Answer.NO)
+        assertEquals(Need.NOT_NEEDED, Relevance.docNeed("Certificado", r, g, no))
+        assertEquals(Need.DOUBT, Relevance.docNeed("Certificado", r, g, emptyMap()))
+    }
 }
